@@ -481,10 +481,36 @@ fn is_safe(argv: &[String], cwd: &Path) -> bool {
                                 | "--show-toplevel"
                                 | "--abbrev-ref"
                         ) || a[1..].chars().all(|c| c.is_ascii_digit())
+                            // `--format=x` and friends: a value flag that
+                            // only shapes the printed text. The few that
+                            // write a file or run a program stay refused —
+                            // git takes unambiguous prefixes, so `--outp=x`
+                            // is `--output` in disguise.
+                            || a.split_once('=').is_some_and(|(name, value)| {
+                                !["--output", "--ext-diff", "--ext-cmd"]
+                                    .iter()
+                                    .any(|danger| danger.starts_with(name))
+                                    && stays_inside(&value)
+                            })
                     })
             }
             _ => false,
         },
+        // Read-only tools: the file tools already read these files for free,
+        // so a shell read adds no ability — its arguments stay inside the
+        // project like the git reads above.
+        Some(
+            "grep" | "egrep" | "fgrep" | "ls" | "cat" | "head" | "tail" | "wc" | "file" | "stat"
+            | "tree",
+        ) => argv
+            .iter()
+            .skip(1)
+            .map(String::as_str)
+            .all(|a| match a.split_once('=') {
+                Some((flag, _)) if flag.starts_with("--") => true,
+                None => stays_inside(&a),
+                Some((flag, _)) => flag[1..].chars().all(|c| c.is_ascii_alphanumeric()),
+            }),
         Some("dotnet") => matches!(
             args[..],
             ["--version" | "--info" | "--list-sdks" | "--list-runtimes"]
@@ -496,7 +522,7 @@ fn is_safe(argv: &[String], cwd: &Path) -> bool {
                     .iter()
                     .all(|a| matches!(*a, "/a" | "/b" | "/o" | "/q" | "/s" | "/w"))
         }
-        Some("dir" | "ls" | "pwd") => args
+        Some("dir" | "pwd") => args
             .iter()
             .all(|a| matches!(*a, "-a" | "-l" | "-h" | "-la" | "-al" | "-lh" | "-lah")),
         Some("whoami" | "hostname") => args.is_empty(),
@@ -1074,8 +1100,13 @@ mod tests {
             &["git", "status", "--short"][..],
             &["git", "log", "-5", "--oneline"],
             &["git", "diff", "HEAD~1..HEAD", "src/a.rs"],
+            &["git", "show", "94daa80", "--stat", "--format="],
+            &["git", "log", "--format=%H", "-5"],
             &["dotnet", "--version"],
             &["cmd", "/c", "dir", "/b"],
+            &["grep", "-n", "version", "Cargo.toml"],
+            &["ls", "src/components/charts"],
+            &["cat", "src/a.rs"],
         ] {
             assert_eq!(verdict(words), Verdict::Safe, "{words:?}");
         }
@@ -1087,6 +1118,9 @@ mod tests {
             &["git", "log", "--ext-diff"],
             &["cmd", "/c", "dir", "C:\\"],
             &["node", "--version", "x.js"],
+            &["grep", "-rn", "..", "src"],
+            &["ls", "/etc"],
+            &["cat", "../secret"],
         ] {
             assert_ne!(verdict(words), Verdict::Safe, "{words:?}");
         }
