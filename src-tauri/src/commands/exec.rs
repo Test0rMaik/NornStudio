@@ -521,7 +521,7 @@ async fn run_inner(
                         }
                     }
                     None => {
-                        drop(tree);
+                        tree.end();
                         let _ = child.kill().await;
                         if let Some(id) = id {
                             terminal::finish(id, terminal::Status::Stopped, None);
@@ -532,7 +532,7 @@ async fn run_inner(
             Ok(body)
         }
         Ended::Time => {
-            drop(tree);
+            tree.end();
             let _ = child.kill().await;
             Err(format!(
                 "`{}` did not finish within {}s and was killed\n{}",
@@ -542,7 +542,7 @@ async fn run_inner(
             ))
         }
         Ended::Stop => {
-            drop(tree);
+            tree.end();
             let _ = child.kill().await;
             Err(format!(
                 "the user stopped `{}` in the terminal\n{}",
@@ -577,6 +577,8 @@ impl KillTree {
     }
 
     fn release(&mut self) {}
+
+    fn end(self) {}
 }
 
 #[cfg(windows)]
@@ -614,6 +616,14 @@ impl KillTree {
             // SAFETY: open and ours; taken, so closed only once.
             unsafe { CloseHandle(job) };
         }
+    }
+}
+
+#[cfg(windows)]
+impl KillTree {
+    /// Ends everything in the job; elsewhere killing the child is enough.
+    fn end(self) {
+        drop(self);
     }
 }
 
