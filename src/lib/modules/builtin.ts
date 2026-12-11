@@ -31,6 +31,21 @@ registerModule({
 	load: async () => ({ component: (await import('../views/ExplorerView.svelte')).default })
 });
 
+/** Search: a filled lens with its handle (Strato grammar). */
+export const ICON_SEARCH = `<circle cx="10.6" cy="10.6" r="6.6" fill="#6c93ff" fill-opacity="0.32"/><path d="M15.6 15.6 20.6 20.6"/>`;
+
+registerModule({
+	id: 'core.search',
+	name: 'Search',
+	version: '0.1.0',
+	description: 'Searches the text of all files in the project.',
+	surface: 'sidebar',
+	icon: ICON_SEARCH,
+	defaultActive: true,
+	settingsSchema: [],
+	load: async () => ({ component: (await import('../views/SearchView.svelte')).default })
+});
+
 registerModule({
 	id: 'core.chat',
 	name: 'Chat',
@@ -71,7 +86,7 @@ registerModule({
 	version: '0.1.0',
 	description:
 		'Project workspaces: register folders, reopen them with their session (chats, tabs, view), assign and find chats.',
-	surface: 'main',
+	surface: 'sidebar',
 	icon: ICON_PROJECTS,
 	defaultActive: true,
 	settingsSchema: [],

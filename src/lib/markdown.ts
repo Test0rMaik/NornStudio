@@ -12,8 +12,64 @@
  */
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+import { classHighlighter, highlightCode } from '@lezer/highlight';
+import { languageFor } from './languages';
+import { t } from './i18n';
+
+/** Longer blocks stay plain: they render again with every streamed token. */
+const MAX_COLORED = 20_000;
+
+function escapeHtml(text: string): string {
+	return text.replace(
+		/[&<>"]/g,
+		(c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c
+	);
+}
+
+function colored(code: string, name: string): string {
+	const lang = code.length <= MAX_COLORED ? languageFor(name) : null;
+	if (!lang) return escapeHtml(code);
+	const parser = 'language' in lang ? lang.language.parser : lang.parser;
+	let out = '';
+	highlightCode(
+		code,
+		parser.parse(code),
+		classHighlighter,
+		(text, classes) => {
+			const safe = escapeHtml(text);
+			out += classes ? `<span class="${classes}">${safe}</span>` : safe;
+		},
+		() => (out += '\n')
+	);
+	return out;
+}
+
+/** The last rendered blocks: a streaming answer asks for the same ones over
+ *  and over. */
+const blocks = new Map<string, string>();
+
+function codeBlock(code: string, lang: string): string {
+	const label = escapeHtml(t('chat.copyCode'));
+	const key = `${label}\n${lang}\n${code}`;
+	let html = blocks.get(key);
+	if (html === undefined) {
+		html =
+			`<div class="code-block"><button type="button" class="code-copy">${label}</button>` +
+			`<pre><code>${colored(code, lang)}</code></pre></div>`;
+		if (blocks.size > 200) blocks.clear();
+		blocks.set(key, html);
+	}
+	return html;
+}
 
 marked.setOptions({ gfm: true, breaks: true });
+marked.use({
+	renderer: {
+		code({ text, lang }) {
+			return codeBlock(text, (lang ?? '').trim().split(/\s/)[0]);
+		}
+	}
+});
 
 /** Absolute local paths to image files mentioned in a message. */
 export interface LocalImage {

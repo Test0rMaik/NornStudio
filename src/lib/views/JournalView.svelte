@@ -9,7 +9,7 @@ import { chat } from '../stores/chat.svelte';
 const LIMIT = 500;
 const KINDS: Record<string, string[]> = {
 	commands: ['run_command'],
-	writes: ['write_file', 'memory_note', 'generate_image'],
+	writes: ['write_file', 'edit_file', 'memory_note', 'generate_image'],
 	web: ['web_search', 'web_fetch']
 };
 

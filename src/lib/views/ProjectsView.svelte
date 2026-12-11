@@ -1,144 +1,184 @@
 <script lang="ts">
 /**
- * Project workspaces (Phase 4a): the organisation page behind the activity
- * bar's Projects entry. Registers folders as projects, opens them with their
- * session (chat surface + tabs, remembered by the workspaces store), renames
- * and removes entries, and offers the one-time import of the pre-project
- * recent-folders list. Chats are counted per project from the additive
- * `workspace` field; legacy/global chats belong to no project.
+ * Projects sidebar view: every project with its chat sessions as a tree
+ * (project → sessions), above it the latest chats of all projects, below the
+ * chats of no project. Opening a session opens its project first. The ⋯ menu
+ * also relinks a moved folder, removes a project and assigns a global chat.
  */
-import { onMount } from 'svelte';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { onMount, tick } from 'svelte';
 import { t } from '../i18n';
 import { chat, type Conversation } from '../stores/chat.svelte';
 import { ui } from '../stores/ui.svelte';
-import { deleteChat } from '../sessions';
 import { workspaces, type Project } from '../stores/workspaces.svelte';
+import { deleteChat, ensureProject, openSession } from '../sessions';
+import Icon from '../components/Icon.svelte';
 
 /** Folder paths whose directory probe failed (moved or removed on disk). */
 let missing = $state<Set<string>>(new Set());
-/** Row being renamed right now, plus its draft text. */
-let renamingPath = $state<string | null>(null);
-let renameDraft = $state('');
-/** Import banner showing (recent folders not offered as projects yet). */
+/** Import offer of the old recent-folders list. */
 let importPending = $state(false);
 
 onMount(() => {
-	// The chat counts below read the conversation list; init is idempotent,
-	// so visiting Projects before Chat ever opened still shows real counts.
 	chat.init();
 	importPending = ui.recentFolders.length > 0 && !workspaces.importOffered;
 	void probeMissing();
 });
 
-/** Probes every registered folder once; the flag survives until the view is
- *  recreated (a relink or re-add clears its own entry). */
 async function probeMissing(): Promise<void> {
-	// Parallel: one existence probe per project, not one round-trip at a time.
 	const results = await Promise.all(
-		workspaces.projects.map(async (p) =>
-			(await workspaces.pathExists(p.path)) ? null : p.path
-		)
+		workspaces.projects.map(async (p) => ((await workspaces.pathExists(p.path)) ? null : p.path))
 	);
 	missing = new Set(results.filter((p): p is string => p !== null));
 }
 
-/** Project paths whose chat list is expanded on this page. */
-let expanded = $state<Set<string>>(new Set());
+const COLLAPSED_KEY = 'norn.sessions.collapsed';
+/** Key of the recent group; a project's key is its path. */
+const RECENT = 'recent';
+const RECENT_COUNT = 5;
 
-function toggleExpand(path: string): void {
-	const next = new Set(expanded);
-	if (next.has(path)) next.delete(path);
-	else next.add(path);
-	expanded = next;
-}
-
-/** The project's chats, newest first; the page lists them live (the store is
- *  reactive, so a turn landing elsewhere updates the list in place). */
-function chatsOf(path: string): Conversation[] {
-	return chat.conversations
-		.filter((c) => c.workspace === path)
-		.sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-/** Legacy/global chats: no project assignment yet (the decision was to keep
- *  them in a group and assign them from here, with a confirm). */
-function globalChats(): Conversation[] {
-	return chat.conversations
-		.filter((c) => c.workspace === undefined)
-		.sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-async function openChat(projectPath: string, convId: string): Promise<void> {
-	if (ui.workspacePath !== projectPath) await ui.openWorkspace(projectPath);
-	// openWorkspace returns silently when the user cancels its dirty-tab
-	// confirm — opening the chat anyway would show it under the wrong project.
-	if (ui.workspacePath !== projectPath) return;
-	chat.openChatTab(convId);
-}
-
-function assignChat(convId: string, projectPath: string): void {
-	if (projectPath === '') return;
-	if (!window.confirm(t('projects.assignConfirm'))) return;
-	chat.setConversationWorkspace(convId, projectPath);
-	ui.setStatus(t('projects.assigned'), 'ok');
-}
-
-// -- actions -------------------------------------------------------------------
-
-async function addProject(): Promise<void> {
-	const selected = await open({ directory: true, title: t('shell.openFolder') });
-	if (typeof selected !== 'string') return;
-	if (!workspaces.addProject(selected)) {
-		ui.setStatus(t('projects.alreadyRegistered'));
-		return;
+function readCollapsed(): Set<string> {
+	try {
+		const v: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]');
+		return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+	} catch {
+		return new Set();
 	}
-	missing = new Set([...missing].filter((p) => p !== selected));
-	ui.setStatus(t('projects.added').replace('{name}', selected), 'ok');
+}
+let collapsed = $state<Set<string>>(readCollapsed());
+function setCollapsed(key: string, on: boolean): void {
+	const next = new Set(collapsed);
+	if (on) next.add(key);
+	else next.delete(key);
+	collapsed = next;
+	try {
+		localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+	} catch {
+		// Only the fold state is lost.
+	}
 }
 
-function openProject(path: string): void {
-	void ui.openWorkspace(path);
+/** The "⋯" menu: its row and where it opens. */
+let menu = $state<{ conv: Conversation | null; key: string; x: number; y: number } | null>(null);
+/** `conv` null: the menu of the project `key`. */
+function openMenu(e: MouseEvent, conv: Conversation | null, key: string): void {
+	e.preventDefault();
+	e.stopPropagation();
+	menu = {
+		conv,
+		key,
+		x: Math.min(e.clientX, window.innerWidth - 190),
+		y: Math.min(e.clientY, window.innerHeight - 220)
+	};
 }
 
-function startRename(project: Project): void {
-	renamingPath = project.path;
-	renameDraft = project.label;
+/** Stands for the project itself where a chat id is expected. */
+const HEAD = '';
+/** Row whose name is edited: a chat can stand in two groups. */
+let renaming = $state<{ key: string; id: string } | null>(null);
+let draft = $state('');
+let renameEl = $state<HTMLInputElement | null>(null);
+
+const projects = $derived(
+	[...workspaces.projects].sort((a, b) => a.label.localeCompare(b.label))
+);
+
+/** Untouched empty chats stay out of the lists unless one is open. */
+const sessions = $derived(
+	chat.conversations.filter((c) => c.title || c.messages.length > 0 || c.id === chat.activeId)
+);
+/** By last message, so a mere switch moves no row. */
+const recent = $derived(
+	sessions
+		.filter((c) => c.messages.length > 0)
+		.sort((a, b) => b.updatedAt - a.updatedAt)
+		.slice(0, RECENT_COUNT)
+);
+
+/** Creation order: a session keeps its place however often it is used. */
+function sessionsOf(path: string | undefined): Conversation[] {
+	return sessions
+		.filter((c) => c.workspace === path)
+		.sort((a, b) => a.createdAt - b.createdAt);
 }
 
-function commitRename(): void {
-	if (renamingPath !== null) workspaces.renameProject(renamingPath, renameDraft);
-	renamingPath = null;
+/** What the dot says: at work, or waiting for the user. */
+function stateOf(list: Conversation[]): 'running' | 'waiting' | null {
+	const streams = list.flatMap((c) => chat.streams[c.id] ?? []);
+	if (streams.some((st) => st.approval !== undefined || st.question !== undefined)) return 'waiting';
+	return streams.length > 0 ? 'running' : null;
 }
 
-function removeProject(path: string, label: string): void {
-	if (!window.confirm(t('projects.removeConfirm').replace('{name}', label))) return;
-	// Closing the open project comes FIRST: its dirty-tab confirm must be
-	// able to abort while the registry entry and session still exist — the
-	// other order would destroy the session memory of an aborted removal.
-	if (ui.workspacePath === path) ui.closeProject();
-	workspaces.removeProject(path);
-	// Its chats would match no project anymore: drop them into the Global
-	// group so they stay reachable (and the assign/delete UI keeps working).
-	chat.unstampWorkspace(path);
-	missing = new Set([...missing].filter((p) => p !== path));
+/** Any folder becomes a project; the dialog can make a new one. */
+async function newProject(): Promise<void> {
+	const folder = await openDialog({ directory: true, title: t('sessions.newProject') });
+	if (typeof folder !== 'string') return;
+	// Opening registers it; one that is a project already just opens.
+	if (!(await ensureProject(folder))) return;
+	setCollapsed(folder, false);
+	ui.mainView = 'core.chat';
+}
+
+async function addSession(path: string): Promise<void> {
+	if (!(await ensureProject(path))) return;
+	ui.mainView = 'core.chat';
+	// An untouched empty chat becomes the new session instead of piling up.
+	const blank = chat.conversations.find(
+		(c) => c.workspace === path && !c.title && c.messages.length === 0
+	);
+	let id = blank?.id;
+	if (id === undefined) {
+		const provider = chat.activeProvider ?? chat.providers[0];
+		if (provider === undefined) {
+			ui.setStatus(t('sessions.noProvider'));
+			return;
+		}
+		id = chat.newConversation(provider);
+	}
+	chat.openChatTab(id);
+	setCollapsed(path, false);
+	await startRename(path, id, '');
+}
+
+async function startRename(key: string, id: string, title: string): Promise<void> {
+	renaming = { key, id };
+	draft = title;
+	await tick();
+	renameEl?.focus();
+	renameEl?.select();
+}
+
+function removeProject(p: Project): void {
+	menu = null;
+	if (!window.confirm(t('projects.removeConfirm').replace('{name}', p.label))) return;
+	// Closing the open project comes first: its dirty-tab confirm can abort.
+	if (ui.workspacePath === p.path) ui.closeProject();
+	if (ui.workspacePath === p.path) return;
+	workspaces.removeProject(p.path);
+	// Its chats go to the global group, so they stay reachable.
+	chat.unstampWorkspace(p.path);
+	missing = new Set([...missing].filter((m) => m !== p.path));
 }
 
 async function relinkProject(path: string): Promise<void> {
-	const selected = await open({ directory: true, title: t('shell.openFolder') });
+	menu = null;
+	const selected = await openDialog({ directory: true, title: t('shell.openFolder') });
 	if (typeof selected !== 'string') return;
 	if (!workspaces.relinkProject(path, selected)) {
 		ui.setStatus(t('projects.alreadyRegistered'));
 		return;
 	}
-	// The old path is no longer a project: its chats go to the Global group
-	// rather than matching nothing (re-assign them from there if wanted).
 	chat.unstampWorkspace(path);
 	missing = new Set([...missing].filter((p) => p !== path));
-	// The open project moved: re-open it so tree, git and the watcher point
-	// at the new path instead of the stale one.
 	if (ui.workspacePath === path) void ui.openWorkspace(selected);
 	ui.setStatus(t('projects.relinked'), 'ok');
+}
+
+function assignChat(conv: Conversation, p: Project): void {
+	menu = null;
+	if (!window.confirm(t('projects.assignConfirm'))) return;
+	chat.setConversationWorkspace(conv.id, p.path);
+	ui.setStatus(t('projects.assigned'), 'ok');
 }
 
 function importRecent(): void {
@@ -151,343 +191,362 @@ function skipImport(): void {
 	workspaces.markImportOffered();
 	importPending = false;
 }
+
+function commitRename(): void {
+	if (renaming?.id === HEAD) workspaces.renameProject(renaming.key, draft);
+	else if (renaming !== null) chat.renameConversation(renaming.id, draft);
+	renaming = null;
+}
 </script>
 
-<div class="projects">
-	<header class="projects-head">
-		<h1>{t('projects.title')}</h1>
-		<div class="head-actions">
-			{#if ui.workspacePath !== null}
-				<button type="button" onclick={() => ui.closeProject()}>{t('projects.close')}</button>
-			{/if}
-			<button type="button" onclick={() => void addProject()}>{t('projects.add')}</button>
-		</div>
-	</header>
-	<p class="projects-hint">{t('projects.hint')}</p>
+<svelte:window
+	onclick={() => (menu = null)}
+	onkeydown={(e) => {
+		if (e.key === 'Escape') menu = null;
+	}}
+/>
 
+{#snippet dot(list: Conversation[])}
+	{@const state = stateOf(list)}
+	{#if state}
+		<span class="dot" class:waiting={state === 'waiting'} aria-hidden="true"></span>
+	{/if}
+{/snippet}
+
+{#snippet nameInput()}
+	<input
+		bind:this={renameEl}
+		bind:value={draft}
+		placeholder={t('sessions.name')}
+		aria-label={t('sessions.name')}
+		maxlength="80"
+		onblur={commitRename}
+		onkeydown={(e) => {
+			if (e.key === 'Enter') commitRename();
+			if (e.key === 'Escape') renaming = null;
+		}}
+	/>
+{/snippet}
+
+{#snippet group(key: string, label: string, list: Conversation[], path: string | null)}
+	{@const open = !collapsed.has(key)}
+	<div
+		class="row head"
+		class:current={path !== null && ui.workspacePath === path}
+		role="group"
+		oncontextmenu={(e) => {
+			if (path !== null) openMenu(e, null, key);
+		}}
+	>
+		{#if renaming?.key === key && renaming.id === HEAD}
+			{@render nameInput()}
+		{:else}
+			<button
+				class="label"
+				title={path ?? undefined}
+				aria-expanded={open}
+				onclick={() => setCollapsed(key, open)}
+			>
+				<span class="text">{label}</span>
+				<span class="chevron" class:open aria-hidden="true">›</span>
+			</button>
+		{/if}
+		{#if path !== null && missing.has(path)}
+			<span class="gone" title={t('projects.missing')}>!</span>
+		{/if}
+		{#if !open}
+			{@render dot(list)}
+		{/if}
+		{#if path !== null}
+			<button
+				class="action"
+				title={t('sessions.add')}
+				aria-label={t('sessions.add')}
+				onclick={() => void addSession(path)}
+			>
+				<Icon name="plus" size={14} />
+			</button>
+		{/if}
+	</div>
+	{#if open}
+		{#each list as c (c.id)}
+			<div
+				class="row session"
+				class:active={chat.activeId === c.id}
+				role="group"
+				oncontextmenu={(e) => openMenu(e, c, key)}
+			>
+				{#if renaming?.key === key && renaming.id === c.id}
+					{@render nameInput()}
+				{:else}
+					<button
+						class="label"
+						title={c.title || t('chat.newChat')}
+						onclick={() => void openSession(c)}
+						ondblclick={() => void startRename(key, c.id, c.title)}
+					>
+						<span class="text">{c.title || t('chat.newChat')}</span>
+					</button>
+					{@render dot([c])}
+					<button
+						class="action"
+						title={t('chat.more')}
+						aria-label={t('chat.more')}
+						onclick={(e) => openMenu(e, c, key)}>⋯</button
+					>
+				{/if}
+			</div>
+		{/each}
+	{/if}
+{/snippet}
+
+<div class="projects-tree">
+	<button class="new-project" onclick={() => void newProject()}>
+		<Icon name="plus" size={14} />
+		{t('sessions.newProject')}
+	</button>
 	{#if importPending}
-		<div class="import-banner">
+		<div class="import">
 			<span>{t('projects.importBanner').replace('{n}', String(ui.recentFolders.length))}</span>
-			<span class="banner-actions">
-				<button type="button" onclick={importRecent}>{t('projects.import')}</button>
-				<button type="button" onclick={skipImport}>{t('projects.skip')}</button>
+			<span class="import-actions">
+				<button onclick={importRecent}>{t('projects.import')}</button>
+				<button onclick={skipImport}>{t('projects.skip')}</button>
 			</span>
 		</div>
 	{/if}
-
-	{#if workspaces.projects.length === 0}
-		<p class="projects-empty">{t('projects.empty')}</p>
-	{:else}
-		<ul class="project-list">
-			{#each workspaces.ordered as p (p.path)}
-				<li class="project-entry" class:current={workspaces.currentPath === p.path}>
-					<div class="project-row">
-						<div class="project-main">
-							{#if renamingPath === p.path}
-								<input
-									class="rename-input"
-									value={renameDraft}
-									oninput={(e) => (renameDraft = e.currentTarget.value)}
-									onkeydown={(e) => {
-										if (e.key === 'Enter') commitRename();
-										if (e.key === 'Escape') renamingPath = null;
-									}}
-									onblur={commitRename}
-									aria-label={t('projects.rename')}
-								/>
-							{:else}
-								<span class="project-name">{p.label}</span>
-								<span class="project-path">{p.path}</span>
-							{/if}
-						</div>
-						<div class="project-chips">
-							{#if workspaces.currentPath === p.path}
-								<span class="chip chip-current">{t('projects.current')}</span>
-							{/if}
-							{#if missing.has(p.path)}
-								<span class="chip chip-missing">{t('projects.missing')}</span>
-							{/if}
-						</div>
-						<div class="project-actions">
-							<button
-								type="button"
-								aria-expanded={expanded.has(p.path)}
-								onclick={() => toggleExpand(p.path)}
-							>
-								{expanded.has(p.path) ? '−' : '+'} {t('projects.chats').replace('{n}', String(chatsOf(p.path).length))}
-							</button>
-							<button type="button" onclick={() => openProject(p.path)}>{t('projects.open')}</button>
-							{#if missing.has(p.path)}
-								<button type="button" onclick={() => void relinkProject(p.path)}>
-									{t('projects.relink')}
-								</button>
-							{:else}
-								<button type="button" onclick={() => startRename(p)}>{t('projects.rename')}</button>
-							{/if}
-							<button type="button" onclick={() => removeProject(p.path, p.label)}>
-								{t('projects.remove')}
-							</button>
-						</div>
-					</div>
-					{#if expanded.has(p.path)}
-						{#if chatsOf(p.path).length === 0}
-							<p class="chat-list-empty">{t('projects.noChats')}</p>
-						{:else}
-							<ul class="chat-list">
-								{#each chatsOf(p.path) as c (c.id)}
-									<li class="chat-row">
-										<span class="chat-title">{c.title || t('chat.newChat')}</span>
-										<span class="chat-when">{new Date(c.updatedAt).toLocaleString()}</span>
-										<button type="button" onclick={() => void openChat(p.path, c.id)}>
-											{t('projects.open')}
-										</button>
-										<button type="button" onclick={() => void deleteChat(c)}>
-											{t('projects.remove')}
-										</button>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					{/if}
-				</li>
-			{/each}
-		</ul>
+	{#if projects.length === 0}
+		<p class="hint">{t('projects.empty')}</p>
 	{/if}
-
-	{#if globalChats().length > 0}
-		<section class="global-section">
-			<h2>{t('projects.globalTitle')}</h2>
-			<p class="projects-hint">{t('projects.globalHint')}</p>
-			<ul class="project-list">
-				{#each globalChats() as c (c.id)}
-					<li class="project-entry">
-						<div class="project-row">
-							<div class="project-main">
-								<span class="project-name">{c.title || t('chat.newChat')}</span>
-								<span class="project-path">{new Date(c.updatedAt).toLocaleString()}</span>
-							</div>
-							<div class="project-actions">
-								<button type="button" onclick={() => chat.openChatTab(c.id)}>
-									{t('projects.open')}
-								</button>
-								<select
-									class="assign-select"
-									aria-label={t('projects.assignTo')}
-									value=""
-									onchange={(e) =>
-										assignChat(c.id, (e.currentTarget as HTMLSelectElement).value)}
-								>
-									<option value="">{t('projects.assignTo')}</option>
-									{#each workspaces.ordered as p (p.path)}
-										<option value={p.path}>{p.label}</option>
-									{/each}
-								</select>
-								<button type="button" onclick={() => void deleteChat(c)}>
-									{t('projects.remove')}
-								</button>
-							</div>
-						</div>
-					</li>
-				{/each}
-			</ul>
-		</section>
+	{#each projects as p (p.path)}
+		{@render group(p.path, p.label, sessionsOf(p.path), p.path)}
+	{/each}
+	{#if sessionsOf(undefined).length > 0}
+		{@render group('global', t('projects.globalTitle'), sessionsOf(undefined), null)}
+	{/if}
+	{#if recent.length > 0}
+		{@render group(RECENT, t('sessions.recent'), recent, null)}
 	{/if}
 </div>
 
+{#if menu}
+	{@const { conv, key } = menu}
+	{@const project = conv ? undefined : workspaces.project(key)}
+	<div class="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+		{#if project && missing.has(project.path)}
+			<button onclick={() => void relinkProject(project.path)}>{t('projects.relink')}</button>
+		{:else}
+			<button
+				onclick={() =>
+					void startRename(key, conv?.id ?? HEAD, conv ? conv.title : (project?.label ?? ''))}
+			>
+				{t('projects.rename')}
+			</button>
+		{/if}
+		{#if conv && conv.workspace === undefined && projects.length > 0}
+			<p class="menu-label">{t('projects.assignTo')}</p>
+			{#each projects as p (p.path)}
+				<button class="indent" onclick={() => assignChat(conv, p)}>{p.label}</button>
+			{/each}
+		{/if}
+		{#if conv}
+			<button class="delete" onclick={() => void deleteChat(conv)}>{t('sessions.delete')}</button>
+		{:else if project}
+			{#if ui.workspacePath === project.path}
+				<button onclick={() => ((menu = null), ui.closeProject())}>{t('projects.close')}</button>
+			{/if}
+			<button class="delete" onclick={() => removeProject(project)}>{t('projects.remove')}</button>
+		{/if}
+	</div>
+{/if}
+
 <style>
-	.projects {
+	.projects-tree {
 		height: 100%;
 		overflow: auto;
-		padding: 20px 24px;
-		color: var(--fg);
+		padding: 8px;
+		font-size: 13px;
 	}
-	.projects-head {
+	.hint {
+		padding: 12px;
+		color: var(--fg-muted);
+	}
+	.row {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-	}
-	.projects-head h1 {
-		margin: 0;
-		font-size: 18px;
-		font-weight: 600;
-	}
-	.head-actions {
-		display: flex;
-		gap: 8px;
-	}
-	.head-actions button,
-	.import-banner button,
-	.project-actions button,
-	.chat-row button {
-		border: 1px solid var(--border);
+		height: 32px;
+		padding-right: 6px;
 		border-radius: 8px;
-		background: var(--bg-panel);
+	}
+	.new-project {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		height: 32px;
+		margin-bottom: 8px;
+		padding: 0 8px;
+		border: none;
+		border-radius: 8px;
+		background: transparent;
 		color: var(--fg);
-		padding: 5px 10px;
-		font-size: 12px;
+		font: inherit;
 		cursor: pointer;
 	}
-	.head-actions button:hover,
-	.import-banner button:hover,
-	.project-actions button:hover {
+	.new-project:hover {
 		background: var(--bg-hover);
 	}
-	.projects-hint {
-		margin: 6px 0 0;
+	.head {
+		margin-top: 10px;
+	}
+	.new-project + .head {
+		margin-top: 0;
+	}
+	.head .label {
 		font-size: 12px;
-		color: var(--fg-muted);
-		max-width: 640px;
-	}
-	.import-banner {
-		margin-top: 16px;
-		padding: 10px 12px;
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		background: var(--bg-panel);
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		font-size: 12px;
-	}
-	.banner-actions {
-		display: flex;
-		gap: 8px;
-		flex-shrink: 0;
-	}
-	.projects-empty {
-		margin-top: 24px;
-		font-size: 13px;
-		color: var(--fg-muted);
-	}
-	.project-list {
-		list-style: none;
-		margin: 16px 0 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		max-width: 760px;
-	}
-	.project-row {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 10px 12px;
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		background: var(--bg-panel);
-	}
-	.project-entry {
-		display: block;
-	}
-	.project-entry.current .project-row {
-		border-color: var(--accent);
-	}
-	.chat-list {
-		list-style: none;
-		margin: 4px 0 0;
-		padding: 0 0 0 14px;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-	.chat-row {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 4px 8px;
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		background: var(--bg-main);
-		font-size: 12px;
-	}
-	.chat-title {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.chat-when {
-		color: var(--fg-muted);
-		font-size: 11px;
-		flex-shrink: 0;
-	}
-	.chat-list-empty {
-		margin: 4px 0 0 14px;
-		font-size: 11px;
-		color: var(--fg-muted);
-	}
-	.global-section {
-		margin-top: 28px;
-	}
-	.global-section h2 {
-		font-size: 13px;
 		font-weight: 600;
-		margin: 0 0 4px;
-	}
-	.assign-select {
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		background: var(--bg-panel);
-		color: var(--fg);
-		padding: 4px 6px;
-		font-size: 12px;
-		max-width: 160px;
-	}
-	.project-main {
-		min-width: 0;
-		flex: 1;
-	}
-	.project-name {
-		display: block;
-		font-size: 13px;
-		font-weight: 500;
-	}
-	.project-path {
-		display: block;
-		margin-top: 2px;
-		font-size: 11px;
 		color: var(--fg-muted);
+	}
+	.head.current .label {
+		color: var(--fg);
+	}
+	.row:hover {
+		background: var(--bg-hover);
+	}
+	.session.active {
+		background: color-mix(in srgb, var(--accent) 14%, transparent);
+	}
+	.label {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 100%;
+		padding: 0 8px;
+		border: none;
+		background: none;
+		color: var(--fg);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.text {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.rename-input {
-		width: 100%;
+	.chevron {
+		flex: none;
+		transition: transform 0.15s;
+	}
+	.chevron.open {
+		transform: rotate(90deg);
+	}
+	.dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		margin: 0 6px;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.dot.waiting {
+		background: var(--fg-warning);
+	}
+	.action {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--fg-muted);
+		cursor: pointer;
+		opacity: 0;
+	}
+	.row:hover .action,
+	.action:focus-visible {
+		opacity: 1;
+	}
+	.action:hover {
+		color: var(--fg);
+	}
+	input {
+		flex: 1;
+		min-width: 0;
+		margin-left: 6px;
+		padding: 2px 6px;
 		border: 1px solid var(--border);
-		border-radius: 6px;
+		border-radius: 4px;
 		background: var(--bg-main);
 		color: var(--fg);
-		padding: 4px 6px;
+		font-family: inherit;
 		font-size: 13px;
 	}
-	.project-chips {
+	.menu {
+		position: fixed;
+		z-index: 40;
 		display: flex;
-		gap: 6px;
-		flex-shrink: 0;
-	}
-	.chip {
+		flex-direction: column;
+		min-width: 150px;
+		padding: 5px;
 		border: 1px solid var(--border);
-		border-radius: 999px;
-		padding: 2px 8px;
-		font-size: 10px;
+		border-radius: 10px;
+		background: var(--bg-main);
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+	}
+	.menu button {
+		border: none;
+		background: transparent;
+		font-size: 13px;
+		text-align: left;
+	}
+	.menu button:hover {
+		background: var(--bg-hover);
+	}
+	.menu {
+		max-height: 60vh;
+		overflow: auto;
+	}
+	.menu .indent {
+		padding-left: 20px;
+	}
+	.menu-label {
+		margin: 6px 8px 2px;
+		font-size: 11px;
 		color: var(--fg-muted);
-		white-space: nowrap;
 	}
-	.chip-current {
-		color: var(--accent);
-		border-color: var(--accent);
+	.gone {
+		flex: none;
+		width: 16px;
+		margin: 0 4px;
+		border-radius: 50%;
+		font-size: 11px;
+		font-weight: 700;
+		text-align: center;
+		color: var(--bg-main);
+		background: var(--fg-warning);
 	}
-	.chip-missing {
-		color: var(--fg-error);
-		border-color: var(--fg-error);
+	.import {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin-bottom: 8px;
+		padding: 8px;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		font-size: 12px;
 	}
-	.project-actions {
+	.import-actions {
 		display: flex;
 		gap: 6px;
-		flex-shrink: 0;
+	}
+	.import-actions button {
+		font-size: 12px;
+	}
+	.menu .delete {
+		color: var(--fg-error);
 	}
 </style>

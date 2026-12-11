@@ -18,12 +18,14 @@ use crate::commands::agents::{self, AgentState, AgentTask, TaskStatus, TaskTool}
 use crate::commands::exec;
 use crate::commands::file_tools;
 use crate::commands::keys;
+use crate::commands::mcp;
+use crate::commands::preview;
 use crate::commands::rules::{self, ChatRulesRequest};
 use crate::commands::search;
 use crate::commands::skills;
 use crate::commands::web;
 use crate::commands::workflows;
-use crate::commands::{command_guard, file_backups, journal, write_access};
+use crate::commands::{changes, command_guard, file_backups, journal, write_access};
 use crate::providers::{self, ActionClass, ChatEvent, ChatMessage, ProviderConfig, ToolSpec};
 use serde_json::json;
 
@@ -605,6 +607,7 @@ pub fn start_turn(
             // A wider root than the workspace is still explicitly approved —
             // the approval card shows the exact cwd on every command.
             let exec_tools_on = exec_tools.unwrap_or(false);
+            let preview_vision = providers::config_supports_vision(&config);
             let exec_cwd = workspace_root
                 .as_deref()
                 .map(std::path::PathBuf::from)
@@ -812,12 +815,16 @@ pub fn start_turn(
                 if file_tools_on {
                     specs.extend(file_tools::tool_specs());
                     specs.extend(search::tool_specs());
+                    specs.extend(preview::tool_specs());
                 }
                 if web_tools_on {
                     specs.extend(web::tool_specs());
                 }
                 if exec_tools_on {
                     specs.extend(exec::tool_specs());
+                }
+                if tools_enabled {
+                    specs.extend(mcp::tool_specs(&app_for_task).await);
                 }
                 if report_finding {
                     specs.push(workflows::report_finding_spec());
@@ -1086,6 +1093,8 @@ pub fn start_turn(
                     // instead of running. Without that gate a file call would
                     // resolve against the empty default root (the process CWD)
                     // and could write outside any opened folder.
+                    let mut change = None;
+                    let mut shot = None;
                     let result = if report_finding && call.name == "report_finding" {
                         // Review workflows (Phase 3c): the wire schema IS the
                         // validation. A malformed call must NOT fail the whole
@@ -1160,10 +1169,17 @@ pub fn start_turn(
                             &emit,
                         )
                         .await
-                    } else if file_tools_on && call.name == "write_file" {
+                    } else if exec_tools_on
+                        && matches!(call.name.as_str(), "command_output" | "stop_command")
+                    {
+                        exec::terminal_tool(&call.name, &call.arguments)
+                    } else if file_tools_on
+                        && matches!(call.name.as_str(), "write_file" | "edit_file")
+                    {
                         // Phase 3a: writes ask the user (class-level allow),
                         // unlike the read-only file tools and search.
                         write_file_approved(
+                            &call.name,
                             &call.arguments,
                             &root,
                             &allow_key_for_task,
@@ -1172,6 +1188,37 @@ pub fn start_turn(
                             &emit,
                         )
                         .await
+                        .map(|(text, done)| {
+                            change = done;
+                            text
+                        })
+                    } else if tools_enabled && mcp::is_tool(&call.name) {
+                        mcp_call(
+                            &call.name,
+                            &call.arguments,
+                            &root,
+                            &allow_key_for_task,
+                            &channel_for_approval,
+                            &approval_ctx,
+                            &emit,
+                        )
+                        .await
+                    } else if file_tools_on && preview::is_tool(&call.name) {
+                        preview_call(
+                            &call.name,
+                            &call.arguments,
+                            &root,
+                            preview_vision,
+                            &allow_key_for_task,
+                            &channel_for_approval,
+                            &approval_ctx,
+                            &emit,
+                        )
+                        .await
+                        .map(|(text, picture)| {
+                            shot = picture;
+                            text
+                        })
                     } else if file_tools_on && call.name == "search" {
                         // The walk and per-file reads can tie up a worker for
                         // a second on a big workspace; keep them off the async
@@ -1236,13 +1283,28 @@ pub fn start_turn(
                         name: call.name.clone(),
                         ok,
                         detail,
+                        change,
                     });
+                    // Only the newest screenshot stays: each one costs the
+                    // model's context as much as a page of text.
+                    if shot.is_some() {
+                        for old in history.iter_mut().filter(|m| m.role == "tool") {
+                            old.attachments = None;
+                        }
+                    }
                     history.push(ChatMessage {
                         role: "tool".to_string(),
                         content: result.unwrap_or_else(|e| format!("error: {e}")),
                         tool_calls: None,
                         tool_call_id: Some(call.id.clone()),
-                        attachments: None,
+                        attachments: shot.map(|data| {
+                            vec![providers::Attachment {
+                                kind: "image".to_string(),
+                                name: "preview.jpg".to_string(),
+                                mime: "image/jpeg".to_string(),
+                                data: Some(data),
+                            }]
+                        }),
                     });
                 }
                 // Per-round stuck state: an all-fail round extends the
@@ -1383,6 +1445,7 @@ async fn await_approval(
     class: ActionClass,
     target: String,
     argv: Vec<String>,
+    diff: Option<changes::FileDiff>,
     cwd: &std::path::Path,
     scope: &str,
     channel: &str,
@@ -1440,6 +1503,19 @@ async fn await_approval(
                 command_guard::Verdict::Blocked(_) => (false, None),
             }
         }
+        ActionClass::Browse => (false, None),
+        // "Always": this tool, in this conversation.
+        ActionClass::Tool => {
+            let known = ctx
+                .allowed
+                .lock()
+                .map(|m| {
+                    m.get(scope)
+                        .is_some_and(|l| l.contains(&format!("tool:{target}")))
+                })
+                .unwrap_or(false);
+            (true, known.then_some("remembered"))
+        }
         ActionClass::Write => {
             let can_grant = write_access::can_grant(cwd, &target);
             let preapproved = if write_access::is_sensitive(cwd, &target) {
@@ -1481,6 +1557,7 @@ async fn await_approval(
         cwd: cwd.display().to_string(),
         always: can_always,
         for_folder,
+        diff,
     });
     let mut how = "user";
     // Without a limit: an absent user has not decided anything. Stop ends the
@@ -1513,6 +1590,8 @@ async fn await_approval(
             let noun = match class {
                 ActionClass::Command => "command",
                 ActionClass::Write => "write",
+                ActionClass::Browse => "page",
+                ActionClass::Tool => "tool call",
             };
             Err(format!("the user denied this {noun}"))
         }
@@ -1533,6 +1612,14 @@ async fn await_approval(
                 ActionClass::Write => {
                     if can_always && let Err(e) = write_access::grant(&ctx.app, cwd) {
                         log::warn!("the folder grant was not saved: {e}");
+                    }
+                }
+                ActionClass::Browse => {}
+                ActionClass::Tool => {
+                    if let Ok(mut map) = ctx.allowed.lock() {
+                        map.entry(scope.to_string())
+                            .or_default()
+                            .push(format!("tool:{target}"));
                     }
                 }
             }
@@ -1781,6 +1868,7 @@ async fn run_command_approved(
         ActionClass::Command,
         target,
         argv.clone(),
+        None,
         cwd,
         scope,
         channel,
@@ -1796,7 +1884,7 @@ async fn run_command_approved(
             file_backups::keep(&base, &file)?;
         }
     }
-    exec::run(&argv, cwd).await
+    exec::run_shown(&argv, cwd, exec::wants_background(arguments)).await
 }
 
 /// Whether `path` lies in `own`, however it is spelled: judged by the deepest
@@ -1808,10 +1896,10 @@ fn in_own_data(path: &std::path::Path, own: &std::path::Path) -> bool {
         .is_some_and(|real| real.starts_with(&own))
 }
 
-/// One write_file call (Phase 3a): ask the user (unless writes are already
-/// allowed in this folder), keep the version it replaces, then write. Read-only file tools and
-/// search skip this entirely.
-async fn write_file_approved(
+/// A tool of an MCP server: every call asks, unless the user said "always"
+/// for this tool in this conversation.
+async fn mcp_call(
+    name: &str,
     arguments: &str,
     root: &std::path::Path,
     scope: &str,
@@ -1819,25 +1907,12 @@ async fn write_file_approved(
     ctx: &ApprovalCtx,
     emit: &(dyn Fn(ChatEvent) + Sync),
 ) -> Result<String, String> {
-    let args: serde_json::Value = serde_json::from_str(arguments)
-        .map_err(|e| format!("malformed tool call: invalid arguments: {e}"))?;
-    let target = args
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("?")
-        .to_string();
-    // The journal, the grants and the backups are not the model's to change.
-    if let Ok((path, _)) = file_tools::write_plan(arguments, root)
-        && let Ok(own) = journal::dir(&ctx.app)
-        && in_own_data(&path, own.parent().unwrap_or(&own))
-    {
-        ctx.journal.decided("blocked");
-        return Err("Norn Studio's own data cannot be changed by a tool call".to_string());
-    }
+    let (target, args) = mcp::describe(name, arguments);
     await_approval(
-        ActionClass::Write,
+        ActionClass::Tool,
         target,
-        Vec::new(),
+        vec![args],
+        None,
         root,
         scope,
         channel,
@@ -1845,11 +1920,98 @@ async fn write_file_approved(
         emit,
     )
     .await?;
-    let (path, content) = file_tools::write_plan(arguments, root)?;
-    file_backups::save(
+    mcp::call(name, arguments).await
+}
+
+/// A preview tool; another site asks the user first.
+#[allow(clippy::too_many_arguments)]
+async fn preview_call(
+    name: &str,
+    arguments: &str,
+    root: &std::path::Path,
+    vision: bool,
+    scope: &str,
+    channel: &str,
+    ctx: &ApprovalCtx,
+    emit: &(dyn Fn(ChatEvent) + Sync),
+) -> Result<(String, Option<String>), String> {
+    if let Some(url) = preview::approval_target(name, arguments, root)? {
+        await_approval(
+            ActionClass::Browse,
+            url.clone(),
+            Vec::new(),
+            None,
+            root,
+            scope,
+            channel,
+            ctx,
+            emit,
+        )
+        .await?;
+        preview::allow(&url);
+    }
+    preview::execute(preview::emitter(&ctx.app), name, arguments, root, vision).await
+}
+
+/// One write_file call (Phase 3a): ask the user (unless writes are already
+/// allowed in this folder), keep the version it replaces, then write. Read-only file tools and
+/// search skip this entirely.
+async fn write_file_approved(
+    name: &str,
+    arguments: &str,
+    root: &std::path::Path,
+    scope: &str,
+    channel: &str,
+    ctx: &ApprovalCtx,
+    emit: &(dyn Fn(ChatEvent) + Sync),
+) -> Result<(String, Option<changes::FileChange>), String> {
+    let args: serde_json::Value = serde_json::from_str(arguments)
+        .map_err(|e| format!("malformed tool call: invalid arguments: {e}"))?;
+    let target = args
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("?")
+        .to_string();
+    // A call that cannot work needs no answer from the user.
+    let (path, content) = file_tools::write_plan(name, arguments, root)?;
+    // The journal, the grants and the backups are not the model's to change.
+    if let Ok(own) = journal::dir(&ctx.app)
+        && in_own_data(&path, own.parent().unwrap_or(&own))
+    {
+        ctx.journal.decided("blocked");
+        return Err("Norn Studio's own data cannot be changed by a tool call".to_string());
+    }
+    let before = std::fs::read(&path).unwrap_or_default();
+    let diff = changes::diff(&before, content.as_bytes())?;
+    await_approval(
+        ActionClass::Write,
+        target,
+        Vec::new(),
+        Some(diff),
+        root,
+        scope,
+        channel,
+        ctx,
+        emit,
+    )
+    .await?;
+    // Planned again: the file may have changed while the card was open.
+    let (path, content) = file_tools::write_plan(name, arguments, root)?;
+    let is_new = !path.exists();
+    let before = std::fs::read(&path).unwrap_or_default();
+    let backup = file_backups::save(
         &file_backups::base_dir(&ctx.app)?,
         &path,
         content.as_bytes(),
     )?;
-    file_tools::execute("write_file", arguments, root)
+    let text = file_tools::execute(name, arguments, root)?;
+    let diff = changes::diff(&before, content.as_bytes())?;
+    let change = (is_new || backup.is_some()).then(|| changes::FileChange {
+        path: changes::shown_path(root, &path),
+        full_path: crate::commands::fs::plain_path(&path),
+        added: diff.added,
+        removed: diff.removed,
+        backup,
+    });
+    Ok((text, change))
 }

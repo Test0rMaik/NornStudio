@@ -111,7 +111,7 @@ pub(crate) fn validate_path(raw: &str) -> Result<PathBuf, String> {
 
 /// A path the way the user writes it: Windows answers `canonicalize` with
 /// `\\?\D:\x`, a spelling in which `/` no longer separates folders.
-fn plain_path(path: &Path) -> String {
+pub(crate) fn plain_path(path: &Path) -> String {
     let full = path.to_string_lossy();
     // Beyond the classic length limit only the long spelling works.
     if !cfg!(windows) || full.len() >= 260 {
