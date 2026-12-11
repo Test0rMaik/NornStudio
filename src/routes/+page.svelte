@@ -195,6 +195,14 @@ $effect(() => {
 });
 // Ctrl+Tab flips between the last two chats, also across projects.
 $effect(() => noteVisit(chat.activeId));
+
+// The preview shows a page of one project: another project closes it.
+let previewProject: string | null | undefined;
+$effect(() => {
+	const path = ui.workspacePath;
+	if (previewProject !== undefined && path !== previewProject && (preview.shown || preview.state.open)) preview.close();
+	previewProject = path;
+});
 function onShortcut(e: KeyboardEvent): void {
 	if (e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return;
 	e.preventDefault();
