@@ -258,8 +258,9 @@ struct ApprovalCtx {
     /// write_file in this conversation. Commands go by command_guard, and
     /// sensitive files ask in every mode.
     auto_approve: bool,
-    /// Per-conversation command mode: false (the default) asks before every
-    /// command; true lets the guard's verdicts run without a card.
+    /// Per-conversation command mode: false (the default, manual) lets the
+    /// guard decide — safe reads and granted project work run, the rest ask;
+    /// true (auto) runs everything the floor let through without a card.
     command_auto: bool,
     /// Registry + task so the parked card shows up in the follow view, and
     /// the app handle to push the snapshot with.
@@ -298,8 +299,9 @@ pub struct TurnRequest {
     /// run_command and write_file (the chat's "auto-approve" toggle).
     /// Fail-closed: absent means ask.
     pub auto_approve: bool,
-    /// Command mode: false (the default) asks before every command; true
-    /// lets command_guard's safe verdicts run without a card.
+    /// Command mode: false (the default, manual) lets the guard decide —
+    /// safe reads and granted project work run, the rest ask; true (auto)
+    /// runs every command the blocked floor let through without a card.
     pub command_auto: bool,
     /// Task family for the follow view: "chat" or "review".
     pub kind: String,
@@ -1394,16 +1396,29 @@ async fn await_approval(
     let (can_always, preapproved) = match class {
         ActionClass::Command => {
             let broad = write_access::is_broad(cwd);
-            let (can, pre) = match command_guard::classify(&argv, cwd, broad) {
-                command_guard::Verdict::Blocked(reason) => {
-                    ctx.journal.decided("blocked");
-                    log::warn!("command blocked: {reason}");
-                    return Err(format!(
-                        "Norn Studio blocked this command because {reason}. Do not try to \
-                         reach the same result another way; tell the user what you wanted \
-                         to do and why."
-                    ));
-                }
+            let verdict = command_guard::classify(&argv, cwd, broad);
+            if let command_guard::Verdict::Blocked(reason) = &verdict {
+                ctx.journal.decided("blocked");
+                log::warn!("command blocked: {reason}");
+                return Err(format!(
+                    "Norn Studio blocked this command because {reason}. Do not try to \
+                     reach the same result another way; tell the user what you wanted \
+                     to do and why."
+                ));
+            }
+            if ctx.command_auto {
+                // Auto runs every command the floor let through, without a
+                // card — asking would make it manual again. The manual
+                // mode's guard is what questions commands.
+                ctx.journal.decided("auto");
+                log::debug!("command ran without a card (auto mode): {target}");
+                return Ok(());
+            }
+            // Manual: the guard decides. Harmless reads and project work
+            // the folder allows run; everything else waits on a card, and
+            // "always" remembers one command (this argv) or the project's
+            // commands for next time.
+            match verdict {
                 command_guard::Verdict::Safe => (true, Some("safe")),
                 command_guard::Verdict::AskEveryTime => (false, None),
                 command_guard::Verdict::Project(_) => {
@@ -1421,16 +1436,8 @@ async fn await_approval(
                         .unwrap_or(false);
                     (true, known.then_some("remembered"))
                 }
-            };
-            // Manual shows the card for every command; only auto runs what the
-            // guard clears without a card. The blocked floor applies in both
-            // modes. Manual keeps the verdict's grant option (for_folder /
-            // can_always): the user can still remember one command — or the
-            // project's commands — while everything else stays manual.
-            if ctx.command_auto {
-                (can, pre)
-            } else {
-                (can, None)
+                // Already returned above: the floor stopped it.
+                command_guard::Verdict::Blocked(_) => (false, None),
             }
         }
         ActionClass::Write => {
