@@ -355,9 +355,10 @@ export function connectSubscription(providerId: string): Promise<void> {
  *  additionally requires a workspace for (the command's cwd IS the workspace
  *  root). `autoApprove` is the per-conversation approval mode: true skips
  *  the approval card for write_file; absent/false = ask for everything that
- *  is not allowed already. `commandAuto` is the command mode: true lets the
- *  guard's safe verdicts run without a card; absent/false (the default) asks
- *  before every command.
+ *  is not allowed already. `commandAuto` is the command mode: true (auto)
+ *  runs every command the blocked floor let through without a card;
+ *  absent/false (the default, manual) lets the guard decide — safe reads
+ *  and granted project work run, the rest ask.
  *  `execScope` is the conversation id the Rust side keys its "always allow"
  *  argv set by (per-send stream channels would only suppress one turn). */
 /** One ask_user option on the wire: label + optional one-line description. */

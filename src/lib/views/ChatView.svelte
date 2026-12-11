@@ -1854,10 +1854,11 @@ function newChat(): void {
 									{t('chat.commandAccess')}
 								</label>
 							{/if}
-							<!-- Command mode: per-conversation, manual by default.
-							     Manual asks before every command; auto lets the guard's
-							     safe verdicts run without a card. Only meaningful with
-							     command tools on, so it hides with them. -->
+							<!-- Command mode: per-conversation, guarded by default.
+							     Manual lets the guard decide (safe reads and granted
+							     project work run, the rest ask); auto runs everything
+							     the floor let through without a card. Only meaningful
+							     with command tools on, so it hides with them. -->
 							<div class="rules-select" title={t('chat.commandModeHint')}>
 								<label for="command-mode">{t('chat.commandMode')}</label>
 								<select

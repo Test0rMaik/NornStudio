@@ -34,6 +34,7 @@ const AUTOSTART: &str = "it installs something that starts by itself";
 const SECRETS: &str = "it reads passwords or keys";
 const HIDDEN: &str = "it hides what is really run";
 const OWN_DATA: &str = "it touches Norn Studio's own data";
+const REPO: &str = "it creates or deletes a repository";
 
 /// `broad`: the folder is the home directory or wider, so nothing in it
 /// counts as "inside the project".
@@ -219,6 +220,7 @@ fn blocked(argv: &[String], cwd: &Path, broad: bool, depth: usize) -> Option<&'s
     }
     let args: Vec<String> = args.iter().map(|a| a.to_lowercase()).collect();
     blocked_program(&name, &args)
+        .or_else(|| deletes_repo(&name, &args).then_some(REPO))
         .or_else(|| (deletes_folders(&name, &args, cwd, broad)).then_some(DELETE))
 }
 
@@ -356,17 +358,17 @@ fn blocked_program(name: &str, args: &[String]) -> Option<&'static str> {
         {
             Some(HIDDEN)
         }
+        // Starting a repository is the user's decision; ending one is
+        // history that does not come back. Both stay blocked in every mode.
+        "git" if has(&["init"]) => Some(REPO),
         _ => None,
     }
 }
 
-/// A recursive delete with a target the project does not contain.
-fn deletes_folders(name: &str, args: &[String], cwd: &Path, broad: bool) -> bool {
+/// Whether this delete command wipes folders and everything in them.
+fn deletes_recursive(name: &str, args: &[String]) -> bool {
     let slash_flags = matches!(name, "rd" | "rmdir" | "del" | "erase" | "robocopy");
-    let is_flag = |a: &str| {
-        a.starts_with('-') || (slash_flags && a.starts_with('/') && !a[1..].contains('/'))
-    };
-    let recursive = match name {
+    match name {
         "rd" | "rmdir" | "del" | "erase" | "ri" | "rm" | "remove-item" => args.iter().any(|a| {
             // cmd takes its switches glued together: `/s/q`.
             (slash_flags && a.starts_with('/') && a.split('/').any(|p| p == "s"))
@@ -382,8 +384,39 @@ fn deletes_folders(name: &str, args: &[String], cwd: &Path, broad: bool) -> bool
             .iter()
             .any(|a| matches!(a.as_str(), "/mir" | "/purge" | "/move")),
         _ => false,
+    }
+}
+
+/// Deletes, wipes or mirrors over a repository's `.git`: the history dies
+/// with it, wherever the folder stands. A plain `del .git/config` counts —
+/// the repository is gone with its config. `.gitignore` and `.github` are
+/// no repository and stay past this floor.
+fn deletes_repo(name: &str, args: &[String]) -> bool {
+    let deletes = if name == "robocopy" {
+        deletes_recursive(name, args)
+    } else {
+        matches!(
+            name,
+            "rd" | "rmdir" | "del" | "erase" | "ri" | "rm" | "remove-item"
+        )
     };
-    recursive
+    deletes
+        && args.iter().any(|a| {
+            !a.is_empty()
+                && !a.starts_with('-')
+                && !(name == "robocopy" && a.starts_with('/'))
+                && a.split(['/', '\\'])
+                    .any(|p| p.trim_end_matches(['.', ' ']) == ".git")
+        })
+}
+
+/// A recursive delete with a target the project does not contain.
+fn deletes_folders(name: &str, args: &[String], cwd: &Path, broad: bool) -> bool {
+    let slash_flags = matches!(name, "rd" | "rmdir" | "del" | "erase" | "robocopy");
+    let is_flag = |a: &str| {
+        a.starts_with('-') || (slash_flags && a.starts_with('/') && !a[1..].contains('/'))
+    };
+    deletes_recursive(name, args)
         && (broad
             || args
                 .iter()
@@ -997,6 +1030,12 @@ mod tests {
             &["certutil", "-urlcache", "-f", "http://x", "y"],
             &["mshta", "http://x"],
             &["cmd", "/c", "del C:\\x\\app.nornstudio\\journal\\a"],
+            // Repository lifecycle: creating one is the user's decision,
+            // deleting one is history that does not come back.
+            &["git", "init"],
+            &["rm", "-rf", ".git"],
+            &["cmd", "/c", "rd", "/s", "/q", ".git"],
+            &["bash", "-c", "git init"],
         ] {
             assert!(
                 matches!(check(words), Verdict::Blocked(_)),
@@ -1008,6 +1047,45 @@ mod tests {
         let rm = argv(&["rm", "-rf", "Documents"]);
         assert!(matches!(
             classify(&rm, Path::new(CWD), true),
+            Verdict::Blocked(_)
+        ));
+    }
+
+    #[test]
+    fn auto_mode_runs_what_the_floor_lets_through() {
+        // Auto shows no card for anything but the floor: these commands —
+        // the ones a guarded conversation would question — must reach the
+        // "not blocked" side so auto can run them.
+        let dir = tempfile::tempdir().unwrap();
+        let verdict = |words: &[&str]| classify(&argv(words), dir.path(), false);
+        for words in [
+            &["git", "add", "-A"][..],
+            &["git", "commit", "-m", "x"],
+            &["git", "push", "origin", "main"],
+            &["sed", "-i", "s/a/b/", "Cargo.toml"],
+            &["npm", "install"],
+            &["rm", "-f", "src/main.ts"],
+            &["rm", "-rf", ".github"],
+        ] {
+            assert!(
+                !matches!(verdict(words), Verdict::Blocked(_)),
+                "{words:?}: {:?}",
+                verdict(words)
+            );
+        }
+        // The floor itself: repo creation and history deletion stay blocked
+        // in every mode — `.github` and `.gitignore` are no repository.
+        for words in [
+            &["git", "init"][..],
+            &["rm", "-rf", ".git"],
+            &["rm", "-rf", "sub/.git"],
+            &["rm", "-rf", ".git."],
+            &["bash", "-c", "git init"],
+        ] {
+            assert!(matches!(verdict(words), Verdict::Blocked(_)), "{words:?}");
+        }
+        assert!(!matches!(
+            verdict(&["rm", "-rf", ".gitignore"]),
             Verdict::Blocked(_)
         ));
     }

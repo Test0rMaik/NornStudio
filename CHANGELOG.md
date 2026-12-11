@@ -11,9 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Command approval mode** — the rights menu can ask before every command
-  (manual, the default) or let the guard's safe verdicts run and pause for
-  risky ones (auto); per conversation, opt-in.
+- **Command approval mode** — the rights menu picks how a conversation
+  handles commands: guarded (the default) runs the safe and allowed ones and
+  asks before the rest, or everything runs without asking and only the hard
+  safety floor stops it; per conversation, opt-in.
 
 - **Chat text size** — a setting scales the chat's text in correct proportion
   (small, normal, large, extra large); it applies immediately and is
@@ -29,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   project and no flag hands them a file to write or to read names from
   outside (`tree -o`, `file -f`, `--file=/…`); odd spellings like `=x` fail
   closed instead of panicking.
+
+- **The safety floor guards repositories** — creating one (`git init`) or
+  deleting a repository's history (`rm -rf .git`, `del .git/config`) is
+  blocked in every mode.
 
 ## [0.30.26] - 2026-12-11
 
