@@ -11,6 +11,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Targeted file edits** — the model changes a passage of a file
+  (`edit_file`) instead of writing the whole file again, and reads long files
+  in parts.
+
+- **See and undo changes** — the write approval shows what would change; a
+  finished answer lists its changed files with their differences and an undo.
+
+- **Project search** — the sidebar searches the text of all project files.
+
+- **Code in the chat** — syntax colours and a copy button; the editor colours
+  C#, VB.NET, PowerShell, Java, Kotlin, Go and TOML too.
+
+- **Notifications** — a finished answer, an approval or a question is
+  announced while the window is in the background; a setting turns it off.
+
+- **Terminal** — a panel below shows the output of the commands the model
+  runs, also of programs it leaves running in the background, and stops them.
+  The output stays in memory only and is never saved.
+
+- **Web preview** — a panel beside the chat shows a web page in a desktop or
+  phone view, using Edge, Chrome, Chromium or Brave of the system (on Linux
+  also as Snap or Flatpak). The model can open, read, click, type and scroll
+  through it and sees console errors; with a vision model also a screenshot.
+  Local pages are free, another site asks first; the browser runs with an
+  empty profile that is deleted afterwards.
+
+- **MCP servers** — tools of outside MCP servers (program or HTTP address)
+  are added in the settings; their variables and headers go to the key store.
+  Every call asks first, "always" holds for one tool in one conversation.
+
 - **Command approval mode** — the rights menu picks how a conversation
   handles commands: guarded (the default) runs the safe and allowed ones and
   asks before the rest, or everything runs without asking and only the hard
@@ -19,6 +49,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Chat text size** — a setting scales the chat's text in correct proportion
   (small, normal, large, extra large); it applies immediately and is
   remembered. Normal keeps the design's size.
+
+### Changed
+
+- **Projects in the sidebar** — the Projects entry opens the project tree in
+  the sidebar: the latest chats, every project with its chats and the chats of
+  no project, with rename, relink, remove, import and assigning a chat to a
+  project. The sessions tree is back to its first, plain form. While the
+  projects or the sessions tree is open, the chat shows no tabs.
 
 ### Fixed
 

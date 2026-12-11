@@ -46,12 +46,21 @@ fn wire_messages(messages: &[ChatMessage]) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
     for m in messages {
         if m.role == "tool" {
+            // A preview screenshot rides inside the result.
+            let content = match m.attachments.as_deref() {
+                Some(atts) if !atts.is_empty() => {
+                    let mut blocks = vec![json!({ "type": "text", "text": m.content })];
+                    blocks.extend(attachment_blocks(atts));
+                    Value::Array(blocks)
+                }
+                _ => Value::String(m.content.clone()),
+            };
             out.push(json!({
                 "role": "user",
                 "content": [{
                     "type": "tool_result",
                     "tool_use_id": m.tool_call_id,
-                    "content": m.content,
+                    "content": content,
                 }],
             }));
             continue;

@@ -31,6 +31,8 @@ interface PersistedSettings {
 	 *  from every conversation; the per-conversation toggle can only narrow
 	 *  further, never re-enable past this. Default on. */
 	webTools: boolean;
+	/** System notifications while the window is in the background. */
+	notifications: boolean;
 	/** Global command-tools opt-out (Phase 1f): false removes run_command
 	 *  from every conversation (same narrowing rule as webTools). Default on. */
 	commandTools: boolean;
@@ -54,6 +56,7 @@ function fallbackSettings(): PersistedSettings {
 		theme: 'system',
 		language: 'system',
 		webTools: true,
+		notifications: true,
 		commandTools: true,
 		chatTextSize: 'normal',
 		modules: {},
@@ -106,6 +109,8 @@ function load(): PersistedSettings {
 			version: 1,
 			theme: isTheme(p.theme) ? p.theme : fallback.theme,
 			language: isLanguage(p.language) ? p.language : fallback.language,
+			notifications:
+				typeof p.notifications === 'boolean' ? p.notifications : fallback.notifications,
 			webTools: typeof p.webTools === 'boolean' ? p.webTools : fallback.webTools,
 			commandTools:
 				typeof p.commandTools === 'boolean' ? p.commandTools : fallback.commandTools,
@@ -136,6 +141,7 @@ function resolveThemeNow(mode: ThemeMode): 'light' | 'dark' {
 class SettingsStore {
 	theme = $state<PersistedSettings['theme']>(persisted.theme);
 	language = $state<PersistedSettings['language']>(persisted.language);
+	notifications = $state<PersistedSettings['notifications']>(persisted.notifications);
 	webTools = $state<PersistedSettings['webTools']>(persisted.webTools);
 	commandTools = $state<PersistedSettings['commandTools']>(persisted.commandTools);
 	chatTextSize = $state<PersistedSettings['chatTextSize']>(persisted.chatTextSize);
@@ -206,6 +212,7 @@ class SettingsStore {
 			theme: this.theme,
 			language: this.language,
 			webTools: this.webTools,
+			notifications: this.notifications,
 			commandTools: this.commandTools,
 			chatTextSize: this.chatTextSize,
 			modules: this.modules,
@@ -234,6 +241,10 @@ class SettingsStore {
 	}
 
 	/** Global web-tools opt-out (Phase 1d). */
+	setNotifications(on: boolean): void {
+		this.notifications = on;
+		this.persist();
+	}
 	setWebTools(on: boolean): void {
 		this.webTools = on;
 		this.persist();

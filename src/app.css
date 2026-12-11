@@ -19,6 +19,12 @@
 	--fg-warning: #9e6a03;
 	--border: #d9d9de;
 	--accent: #3b6cf0;
+	--code-keyword: #770088;
+	--code-string: #a11111;
+	--code-comment: #6e6e76;
+	--code-value: #116644;
+	--code-name: #0000c0;
+	--code-type: #008855;
 }
 
 [data-theme='dark'] {
@@ -34,6 +40,12 @@
 	--fg-warning: #e0af68;
 	--border: #3a3a41;
 	--accent: #6c93ff;
+	--code-keyword: #c678dd;
+	--code-string: #98c379;
+	--code-comment: #7f848e;
+	--code-value: #d19a66;
+	--code-name: #61afef;
+	--code-type: #e5c07b;
 }
 
 * {

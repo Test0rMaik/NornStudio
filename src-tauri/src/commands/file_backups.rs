@@ -1,5 +1,5 @@
 //! The versions the model's writes replaced. Every overwrite through
-//! `write_file` copies the old file here first, so it can be brought back
+//! the write tools copies the old file here first, so it can be brought back
 //! from the explorer's row menu. Files its commands delete are kept too.
 
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager as _};
 use crate::commands::fs::validate_path;
 
 /// Versions kept per file; the oldest goes first.
-const KEEP: usize = 10;
+const KEEP: usize = 30;
 /// Holds the path of the file the versions next to it belong to.
 const ORIGIN: &str = "path.txt";
 /// Deleted files offered at once.
@@ -69,18 +69,18 @@ fn versions(dir: &Path) -> Vec<FileBackup> {
 }
 
 /// Keeps a copy of `file` as it is now; nothing to do when it does not exist
-/// yet or already holds `next`.
-pub fn save(base: &Path, file: &Path, next: &[u8]) -> Result<(), String> {
+/// yet or already holds `next`. Returns the kept version's time.
+pub fn save(base: &Path, file: &Path, next: &[u8]) -> Result<Option<u64>, String> {
     if !file.is_file() {
-        return Ok(());
+        return Ok(None);
     }
     let fail = |e: std::io::Error| format!("cannot back up {}: {e}", file.display());
     let source = file.canonicalize().map_err(fail)?;
     let size = std::fs::metadata(&source).map_err(fail)?.len();
     if size == next.len() as u64 && std::fs::read(&source).map_err(fail)? == next {
-        return Ok(());
+        return Ok(None);
     }
-    store(base, &source)
+    store(base, &source).map(Some)
 }
 
 /// Keeps a copy of a file that is about to be deleted.
@@ -88,10 +88,10 @@ pub fn keep(base: &Path, file: &Path) -> Result<(), String> {
     let source = file
         .canonicalize()
         .map_err(|e| format!("cannot back up {}: {e}", file.display()))?;
-    store(base, &source)
+    store(base, &source).map(|_| ())
 }
 
-fn store(base: &Path, source: &Path) -> Result<(), String> {
+fn store(base: &Path, source: &Path) -> Result<u64, String> {
     let fail = |e: std::io::Error| format!("cannot back up {}: {e}", source.display());
     let dir = dir_for(base, source);
     std::fs::create_dir_all(&dir).map_err(fail)?;
@@ -111,13 +111,18 @@ fn store(base: &Path, source: &Path) -> Result<(), String> {
     for old in versions(&dir).iter().skip(KEEP) {
         let _ = std::fs::remove_file(dir.join(format!("{}.bak", old.at_ms)));
     }
-    Ok(())
+    Ok(at_ms)
+}
+
+/// A kept version's content.
+pub fn stored(base: &Path, file: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
+    std::fs::read(dir_for(base, file).join(format!("{at_ms}.bak")))
+        .map_err(|e| format!("cannot read the stored version: {e}"))
 }
 
 /// Puts a stored version back; the current one is kept as a version too.
 fn restore(base: &Path, file: &Path, at_ms: u64) -> Result<(), String> {
-    let bytes = std::fs::read(dir_for(base, file).join(format!("{at_ms}.bak")))
-        .map_err(|e| format!("cannot read the stored version: {e}"))?;
+    let bytes = stored(base, file, at_ms)?;
     save(base, file, &bytes)?;
     let fail = |e: std::io::Error| format!("cannot restore {}: {e}", file.display());
     let parent = file.parent().ok_or("the path has no parent directory")?;
@@ -222,7 +227,7 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let write = |text: &str| {
             let args = serde_json::json!({"path": "a.txt", "content": text}).to_string();
-            let (target, content) = file_tools::write_plan(&args, &root).unwrap();
+            let (target, content) = file_tools::write_plan("write_file", &args, &root).unwrap();
             save(&base, &target, content.as_bytes()).unwrap();
             file_tools::execute("write_file", &args, &root).unwrap();
         };
@@ -272,7 +277,7 @@ mod tests {
     fn scratch_writes_are_backed_up_where_they_land() {
         let dir = tempfile::tempdir().unwrap();
         let args = r#"{"path":"debug1.txt","content":"x"}"#;
-        let (target, _) = file_tools::write_plan(args, dir.path()).unwrap();
+        let (target, _) = file_tools::write_plan("write_file", args, dir.path()).unwrap();
         assert_eq!(target, dir.path().join(".norn").join("debug1.txt"));
     }
 }

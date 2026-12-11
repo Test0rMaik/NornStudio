@@ -65,6 +65,125 @@ pub fn execute(name: &str, arguments: &str, root: &Path) -> Result<String, Strin
     }
 }
 
+/// The text files of a folder that are the project's own.
+fn files_in(scope: &Path) -> ignore::Walk {
+    ignore::WalkBuilder::new(scope)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        // The opened folder is not necessarily a git repository; without
+        // this the ignore crate skips every .gitignore outside one.
+        .require_git(false)
+        .ignore(true)
+        .hidden(true)
+        .parents(true)
+        .follow_links(false)
+        .max_filesize(Some(MAX_FILE_SCAN))
+        .build()
+}
+
+#[derive(serde::Serialize)]
+pub struct FoundLine {
+    line: usize,
+    text: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct FoundFile {
+    path: String,
+    /// Relative to the project.
+    shown: String,
+    hits: Vec<FoundLine>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Found {
+    files: Vec<FoundFile>,
+    truncated: bool,
+}
+
+/// Longest line shown in the results.
+const MAX_SHOWN_CHARS: usize = 300;
+
+fn find_in_project(
+    root: &Path,
+    query: &str,
+    match_case: bool,
+    regex: bool,
+) -> Result<Found, String> {
+    if query.chars().count() > MAX_PATTERN_CHARS {
+        return Err(format!(
+            "pattern longer than {MAX_PATTERN_CHARS} characters"
+        ));
+    }
+    let pattern = if regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let re = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!match_case)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut found = Found {
+        files: Vec::new(),
+        truncated: false,
+    };
+    let mut left = MAX_MATCHES * 5;
+    let files = files_in(root)
+        .flatten()
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()));
+    for (n, entry) in files.enumerate() {
+        if left == 0 || n == MAX_FILES_SCANNED {
+            found.truncated = true;
+            break;
+        }
+        let Ok(bytes) = std::fs::read(entry.path()) else {
+            continue;
+        };
+        if looks_binary(&bytes) {
+            continue;
+        }
+        let hits: Vec<FoundLine> = String::from_utf8_lossy(&bytes)
+            .lines()
+            .enumerate()
+            .filter(|(_, text)| re.is_match(text))
+            .take(left)
+            .map(|(i, text)| FoundLine {
+                line: i + 1,
+                text: text.trim().chars().take(MAX_SHOWN_CHARS).collect(),
+            })
+            .collect();
+        if hits.is_empty() {
+            continue;
+        }
+        left -= hits.len();
+        found.files.push(FoundFile {
+            path: crate::commands::fs::plain_path(entry.path()),
+            shown: crate::commands::changes::shown_path(root, entry.path()),
+            hits,
+        });
+    }
+    found.files.sort_by(|a, b| a.shown.cmp(&b.shown));
+    Ok(found)
+}
+
+/// The user's search through the open project.
+#[tauri::command]
+pub async fn project_search(
+    root: String,
+    query: String,
+    match_case: bool,
+    regex: bool,
+) -> Result<Found, String> {
+    tokio::task::spawn_blocking(move || {
+        let root = crate::commands::fs::validate_path(&root)?;
+        find_in_project(&root, &query, match_case, regex)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn search(args: &Value, root: &Path) -> Result<String, String> {
     let pattern = args
         .get("pattern")
@@ -91,19 +210,7 @@ fn search(args: &Value, root: &Path) -> Result<String, String> {
     };
     let re = regex::Regex::new(&full_pattern).map_err(|e| format!("invalid pattern: {e}"))?;
 
-    let walker = ignore::WalkBuilder::new(&scope)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        // The opened folder is not necessarily a git repository; without
-        // this the ignore crate skips every .gitignore outside one.
-        .require_git(false)
-        .ignore(true)
-        .hidden(true)
-        .parents(true)
-        .follow_links(false)
-        .max_filesize(Some(MAX_FILE_SCAN))
-        .build();
+    let walker = files_in(&scope);
 
     let mut out = String::new();
     let mut matches = 0usize;
@@ -187,6 +294,22 @@ mod tests {
     }
 
     /// A match comes back as `path:line: text`, workspace-relative.
+    #[test]
+    fn the_project_search_takes_text_as_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.txt"), "x\n  Foo(1)\nfoo(1)\n").unwrap();
+        let find = |q: &str, case: bool, re: bool| find_in_project(dir.path(), q, case, re);
+        let found = find("foo(1", false, false).unwrap();
+        assert_eq!(found.files[0].shown, "src/a.txt");
+        assert_eq!(found.files[0].hits.len(), 2);
+        assert_eq!(found.files[0].hits[0].text, "Foo(1)");
+        assert_eq!(found.files[0].hits[0].line, 2);
+        assert_eq!(find("foo(1", true, false).unwrap().files[0].hits.len(), 1);
+        assert!(find("foo(1", false, true).is_err());
+        assert!(find("nothing", false, false).unwrap().files.is_empty());
+    }
+
     #[test]
     fn finds_matching_lines() {
         let dir = ws();

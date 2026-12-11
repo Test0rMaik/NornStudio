@@ -54,6 +54,46 @@ export function fsRename(from: string, to: string): Promise<void> {
 	return invoke('fs_rename', { from, to });
 }
 
+/** What a write changes in a file. */
+export interface FileDiff {
+	/** Unified hunks. */
+	text: string;
+	added: number;
+	removed: number;
+	truncated: boolean;
+}
+
+/** One write of the model that happened (mirrors Rust `FileChange`). */
+export interface FileChange {
+	path: string;
+	full_path: string;
+	added: number;
+	removed: number;
+	/** The version kept from before; null for a new file. */
+	backup: number | null;
+	/** Set by the UI once the user took it back. */
+	undone?: boolean;
+}
+
+/** How a file differs now from a kept version, or from nothing. */
+export function fileChangeDiff(path: string, backup: number | null): Promise<FileDiff> {
+	return invoke('file_change_diff', { path, backup });
+}
+
+export interface SearchResult {
+	files: { path: string; shown: string; hits: { line: number; text: string }[] }[];
+	truncated: boolean;
+}
+
+export function projectSearch(
+	root: string,
+	query: string,
+	matchCase: boolean,
+	regex: boolean
+): Promise<SearchResult> {
+	return invoke('project_search', { root, query, matchCase, regex });
+}
+
 /** Into the system trash, or for good. */
 export function fsDelete(path: string, permanent = false): Promise<void> {
 	return invoke('fs_delete', { path, permanent });
@@ -243,7 +283,7 @@ export type ChatEvent =
 	/** How full the model's context is right now, tool results included. */
 	| { type: 'context_size'; tokens: number }
 	| { type: 'tool_call'; name: string; arguments: string }
-	| { type: 'tool_result'; name: string; ok: boolean; detail: string }
+	| { type: 'tool_result'; name: string; ok: boolean; detail: string; change?: FileChange }
 	/** The model requested the tool but the tool loop ended before it ran
 	 *  (round limit / tools off): shown as "not run", never as a failure. */
 	| { type: 'tool_unrun'; name: string; arguments: string; reason: string }
@@ -261,7 +301,7 @@ export type ChatEvent =
 	| {
 			type: 'approval_request';
 			id: string;
-			class: 'write' | 'command';
+			class: 'write' | 'command' | 'browse' | 'tool';
 			target: string;
 			argv: string[];
 			cwd: string;
@@ -269,6 +309,8 @@ export type ChatEvent =
 			always: boolean;
 			/** "Always" covers the whole folder instead of this one command. */
 			for_folder: boolean;
+			/** Writes: what would change in the file. */
+			diff: FileDiff | null;
 	  }
 	/** The model called ask_user (decision question): the turn is parked
 	 *  until the user picks an option or types free text through

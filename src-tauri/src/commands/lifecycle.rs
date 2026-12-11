@@ -41,6 +41,10 @@ pub fn close_window_confirmed(
 
 /// Builder hook: refuse the close while tabs are dirty unless confirmed.
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if matches!(event, tauri::WindowEvent::Destroyed) {
+        crate::commands::preview::shutdown();
+        crate::commands::mcp::shutdown();
+    }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         let state = window.state::<LifecycleState>();
         if state.dirty.load(Ordering::Relaxed) && !state.closing.load(Ordering::Relaxed) {

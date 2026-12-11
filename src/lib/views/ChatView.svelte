@@ -35,8 +35,10 @@ import {
 	openExternalUrl,
 	readImageFile,
 	clipboardReadImage,
+	fileChangeDiff,
 	memoryPath,
 	type Attachment,
+	type FileDiff,
 	type CheckpointInfo,
 	type RulesEnabled
 } from '../ipc';
@@ -45,6 +47,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import ProviderManager from './ProviderManager.svelte';
 import ImageThumb from '../components/ImageThumb.svelte';
+import DiffText from '../components/DiffText.svelte';
 import Icon from '../components/Icon.svelte';
 
 /** Strato avatar for a message: the person icon for users; assistants get
@@ -159,8 +162,10 @@ function givenAnswer(tool: ToolActivity): string {
 
 type StepKind = 'write' | 'command' | 'search' | 'web' | 'other' | 'read';
 function stepKind(name: string): StepKind {
-	if (name === 'write_file') return 'write';
-	if (name === 'run_command') return 'command';
+	if (name === 'write_file' || name === 'edit_file') return 'write';
+	if (['run_command', 'command_output', 'stop_command'].includes(name)) return 'command';
+	if (name.startsWith('preview_')) return 'web';
+	if (name.startsWith('mcp__')) return 'other';
 	if (name === 'search') return 'search';
 	if (name.startsWith('web_')) return 'web';
 	if (['memory_note', 'generate_image', 'report_finding'].includes(name)) return 'other';
@@ -187,6 +192,80 @@ function failedSteps(list: ToolActivity[]): number {
 function stepName(name: string): string {
 	const kind = stepKind(name);
 	return kind === 'other' ? name : t(`chat.step.${kind}`);
+}
+
+interface ChangedFile {
+	path: string;
+	fullPath: string;
+	backup: number | null;
+	added: number;
+	removed: number;
+	undone: boolean;
+}
+
+/** The files a turn wrote, each once. */
+function changedFiles(msg: ChatMsg): ChangedFile[] {
+	const files = new Map<string, ChangedFile>();
+	for (const { change } of msg.tools ?? []) {
+		if (!change) continue;
+		const known = files.get(change.full_path);
+		if (known) {
+			known.added += change.added;
+			known.removed += change.removed;
+		} else {
+			files.set(change.full_path, {
+				path: change.path,
+				fullPath: change.full_path,
+				backup: change.backup,
+				added: change.added,
+				removed: change.removed,
+				undone: change.undone === true
+			});
+		}
+	}
+	return [...files.values()];
+}
+
+/** The change shown in full: its row, and the diff or why there is none. */
+let openChange = $state<{ key: string; diff: FileDiff | null; error: string | null } | null>(null);
+
+async function toggleChange(key: string, file: ChangedFile): Promise<void> {
+	if (openChange?.key === key) {
+		openChange = null;
+		return;
+	}
+	openChange = { key, diff: null, error: null };
+	let diff: FileDiff | null = null;
+	let error: string | null = null;
+	try {
+		diff = await fileChangeDiff(file.fullPath, file.backup);
+	} catch (err) {
+		error = String(err);
+	}
+	if (openChange?.key === key) openChange = { key, diff, error };
+}
+
+async function undoChange(msg: ChatMsg, file: ChangedFile): Promise<void> {
+	openChange = null;
+	await chat.undoChange(msg, file.fullPath);
+}
+
+/** The copy button of a code block; the blocks are rendered as plain HTML. */
+function onCopyClick(e: MouseEvent): void {
+	const button = (e.target as Element | null)?.closest('.code-copy');
+	const code = button?.parentElement?.querySelector('code')?.textContent;
+	if (!button || code == null) return;
+	navigator.clipboard
+		.writeText(code.replace(/\n$/, ''))
+		.then(() => {
+			button.textContent = t('chat.copied');
+			setTimeout(() => (button.textContent = t('chat.copyCode')), 1500);
+		})
+		.catch((err: unknown) => ui.setStatus(String(err)));
+}
+function copyButtons(node: HTMLElement): { destroy(): void } {
+	node.addEventListener('click', onCopyClick);
+	return { destroy: () => node.removeEventListener('click', onCopyClick) };
 }
 
 /** Which runs of tool calls are unfolded. */
@@ -593,7 +672,8 @@ function elapsedLabel(since: number): string {
 function draftLabel(name: string | null, text: string): string {
 	if (name === null) return t('chat.draft.think');
 	if (name === 'run_command') return t('chat.draft.command');
-	if (name !== 'write_file') return t('chat.draft.tool').replace('{target}', () => name);
+	if (name !== 'write_file' && name !== 'edit_file')
+		return t('chat.draft.tool').replace('{target}', () => name);
 	const path = draftPath(text);
 	const label = path
 		? t('chat.draft.write').replace('{target}', () => path)
@@ -1096,6 +1176,45 @@ function newChat(): void {
 	{/each}
 {/snippet}
 
+{#snippet changes(msg: ChatMsg, key: string)}
+	{@const files = changedFiles(msg)}
+	{#if files.length}
+		<div class="changes">
+			{#each files as file (file.fullPath)}
+				{@const row = `${key}:${file.fullPath}`}
+				{@const open = openChange?.key === row}
+				<div class="change" class:undone={file.undone}>
+					<button
+						class="change-file"
+						title={file.fullPath}
+						aria-expanded={open}
+						disabled={file.undone}
+						onclick={() => void toggleChange(row, file)}
+					>
+						<span class="change-name">{file.path}</span>
+						<span class="change-added">+{file.added}</span>
+						<span class="change-removed">−{file.removed}</span>
+					</button>
+					{#if file.undone}
+						<span class="change-undo">{t('chat.undone')}</span>
+					{:else}
+						<button
+							class="change-undo"
+							disabled={chat.busy}
+							onclick={() => void undoChange(msg, file)}>{t('chat.undo')}</button
+						>
+					{/if}
+				</div>
+				{#if open && openChange?.diff}
+					<DiffText diff={openChange.diff} />
+				{:else if open && openChange?.error}
+					<p class="change-error">{openChange.error}</p>
+				{/if}
+			{/each}
+		</div>
+	{/if}
+{/snippet}
+
 {#snippet failure(msg: ChatMsg, index: number)}
 	{#if msg.failed}
 		<p
@@ -1119,7 +1238,8 @@ function newChat(): void {
 		     (a lone/absent conversation made this look like a broken, empty
 		     provider dropdown — user screenshot 2026-12-06). The provider
 		     picker lives in the status strip below. -->
-		{#if chat.chatTabs.length > 0}
+		<!-- Picked from the session list on the left, a chat needs no tab. -->
+		{#if chat.chatTabs.length > 0 && ui.sidebarView !== 'core.projects' && ui.sidebarView !== 'core.sessions'}
 			<!-- Chat tabs (4b/4c): one tab per open conversation; clicking switches
 			     the conversation. The dot marks the tab that streams, the amber dot
 			     one holding a parked approval; tabs drag-reorder, middle-click closes. -->
@@ -1300,6 +1420,7 @@ function newChat(): void {
 			<div
 				class="messages"
 				bind:this={messagesEl}
+				use:copyButtons
 				onscroll={onMessagesScroll}
 				style:padding-bottom={dockPad ? `${dockPad + 12}px` : null}
 			>
@@ -1379,6 +1500,7 @@ function newChat(): void {
 									{@render failure(msg, i)}
 								</div>
 							{/if}
+							{@render changes(msg, `${chat.activeId}:${i}`)}
 						</div>
 					{:else}
 					<div class="body">
@@ -1545,13 +1667,31 @@ function newChat(): void {
 								{t(
 									stream.approval.class === 'write'
 										? 'chat.approvalTitleWrite'
-										: 'chat.approvalTitle'
+										: stream.approval.class === 'browse'
+											? 'chat.approvalTitleBrowse'
+											: stream.approval.class === 'tool'
+												? 'chat.approvalTitleTool'
+												: 'chat.approvalTitle'
 								)}
 							</p>
-							{#if stream.approval.class === 'write'}
+							{#if stream.approval.class === 'browse'}
 								<div class="approval-argv">
 									<span class="approval-arg">{stream.approval.target}</span>
 								</div>
+							{:else if stream.approval.class === 'tool'}
+								<div class="approval-argv">
+									<span class="approval-arg">{stream.approval.target}</span>
+								</div>
+								{#if stream.approval.argv[0]}
+									<pre class="approval-input">{stream.approval.argv[0]}</pre>
+								{/if}
+							{:else if stream.approval.class === 'write'}
+								<div class="approval-argv">
+									<span class="approval-arg">{stream.approval.target}</span>
+								</div>
+								{#if stream.approval.diff?.text}
+									<DiffText diff={stream.approval.diff} />
+								{/if}
 							{:else}
 								<!-- One quoted line per argument: boundaries stay
 							     visible even when an argument contains spaces,
@@ -1562,7 +1702,9 @@ function newChat(): void {
 									{/each}
 								</div>
 							{/if}
-							<p class="approval-cwd">{stream.approval.cwd}</p>
+							{#if stream.approval.class === 'write' || stream.approval.class === 'command'}
+								<p class="approval-cwd">{stream.approval.cwd}</p>
+							{/if}
 							<div class="approval-actions">
 								<button
 									class="approval-run"
@@ -1570,7 +1712,9 @@ function newChat(): void {
 									>{t(
 										stream.approval.class === 'write'
 											? 'chat.approvalWrite'
-											: 'chat.approvalRun'
+											: stream.approval.class === 'browse'
+												? 'chat.approvalBrowse'
+												: 'chat.approvalRun'
 									)}</button
 								>
 								{#if stream.approval.always}
@@ -1578,7 +1722,9 @@ function newChat(): void {
 										{t(
 											stream.approval.class === 'write'
 												? 'chat.approvalAlwaysWrite'
-												: stream.approval.forFolder
+												: stream.approval.class === 'tool'
+													? 'chat.approvalAlwaysTool'
+													: stream.approval.forFolder
 													? 'chat.approvalAlwaysCommands'
 													: 'chat.approvalAlways'
 										)}
@@ -2313,6 +2459,115 @@ function newChat(): void {
 		border-radius: 10px;
 		padding: 12px 16px;
 		overflow-x: auto;
+	}
+	.body :global(.code-block),
+	.seg-prose :global(.code-block) {
+		position: relative;
+		margin: 0 0 14px;
+	}
+	.body :global(.code-block pre),
+	.seg-prose :global(.code-block pre) {
+		margin: 0;
+	}
+	.body :global(.code-copy),
+	.seg-prose :global(.code-copy) {
+		position: absolute;
+		top: 6px;
+		right: 6px;
+		height: 24px;
+		padding: 0 8px;
+		font-size: 12px;
+		opacity: 0;
+	}
+	.body :global(.code-block:hover .code-copy),
+	.body :global(.code-copy:focus-visible),
+	.seg-prose :global(.code-block:hover .code-copy),
+	.seg-prose :global(.code-copy:focus-visible) {
+		opacity: 1;
+	}
+	.messages :global(:is(.tok-keyword, .tok-meta, .tok-operatorKeyword)) {
+		color: var(--code-keyword);
+	}
+	.messages :global(:is(.tok-string, .tok-string2)) {
+		color: var(--code-string);
+	}
+	.messages :global(.tok-comment) {
+		color: var(--code-comment);
+	}
+	.messages :global(:is(.tok-number, .tok-atom, .tok-bool, .tok-literal)) {
+		color: var(--code-value);
+	}
+	.messages :global(:is(.tok-definition, .tok-labelName, .tok-heading)) {
+		color: var(--code-name);
+	}
+	.messages :global(:is(.tok-typeName, .tok-className, .tok-namespace, .tok-propertyName)) {
+		color: var(--code-type);
+	}
+	.approval-input {
+		max-height: 160px;
+		margin: 0;
+		padding: 6px 10px;
+		overflow: auto;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		font-family: Consolas, monospace;
+		font-size: 12px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.changes {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 6px 12px;
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		font-size: 13px;
+	}
+	.change,
+	.change-file {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+	}
+	.change-file {
+		flex: 1;
+		height: 26px;
+		padding: 0;
+		border: none;
+		background: none;
+		font: inherit;
+		text-align: left;
+	}
+	.change-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.change-added {
+		color: var(--fg-success);
+	}
+	.change-removed {
+		color: var(--fg-error);
+	}
+	.change.undone .change-name {
+		text-decoration: line-through;
+	}
+	.change-undo {
+		flex: none;
+		width: 130px;
+		height: 24px;
+		padding: 0 8px;
+		font-size: 12px;
+		line-height: 22px;
+		text-align: center;
+		color: var(--fg-muted);
+	}
+	.change-error {
+		margin: 0;
+		font-size: 12px;
+		color: var(--fg-error);
 	}
 	.body :global(code),
 	.seg-prose :global(code) {

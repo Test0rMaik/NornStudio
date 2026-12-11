@@ -8,6 +8,8 @@
   "permissions": [
     "core:event:default",
     "dialog:allow-open",
-    "dialog:allow-save"
+    "dialog:allow-save",
+    "notification:allow-notify",
+    "core:window:allow-request-user-attention"
   ]
 }

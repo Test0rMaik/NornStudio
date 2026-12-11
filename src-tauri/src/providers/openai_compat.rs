@@ -55,6 +55,32 @@ fn attachment_parts(atts: &[Attachment]) -> Vec<serde_json::Value> {
 /// OpenAI spelling of tool calls, tool results and attachments). Without
 /// attachments the content stays the plain string every backend expects;
 /// with them it becomes the multimodal part array.
+/// The messages in wire shape. A tool result cannot carry an image here: a
+/// preview screenshot follows the round's results as a user message.
+fn wire_messages(messages: &[ChatMessage]) -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let mut out = Vec::new();
+    let mut shots: Vec<serde_json::Value> = Vec::new();
+    for m in messages {
+        if m.role != "tool" && !shots.is_empty() {
+            out.push(json!({ "role": "user", "content": std::mem::take(&mut shots) }));
+        }
+        out.push(wire_message(m));
+        if m.role == "tool"
+            && let Some(atts) = m.attachments.as_deref().filter(|a| !a.is_empty())
+        {
+            if shots.is_empty() {
+                shots.push(json!({ "type": "text", "text": "Screenshot of the preview:" }));
+            }
+            shots.extend(attachment_parts(atts));
+        }
+    }
+    if !shots.is_empty() {
+        out.push(json!({ "role": "user", "content": shots }));
+    }
+    out
+}
+
 fn wire_message(m: &ChatMessage) -> serde_json::Value {
     use serde_json::json;
     if m.role == "tool" {
@@ -207,7 +233,7 @@ pub async fn stream(
     // transient allocation on long conversations). Going through
     // `wire_message` keeps the wire shape (tool calls, tool results) from
     // drifting per call site.
-    let mut message_values: Vec<serde_json::Value> = messages.iter().map(wire_message).collect();
+    let mut message_values = wire_messages(messages);
     if let Some(rules) = system.filter(|s| !s.trim().is_empty()) {
         message_values.insert(
             0,

@@ -43,6 +43,8 @@ import {
 	type ChatMessage,
 	type ChatStatus,
 	type CheckpointInfo,
+	type FileChange,
+	type FileDiff,
 	type KeyStatus,
 	type ProbeInfo,
 	type ProviderConfig,
@@ -54,6 +56,7 @@ import {
 import { findSuggestion, stripSuggestion } from '../suggestion';
 import { isImageMime, visionSupported } from '../attachments';
 import { t } from '../i18n';
+import { notifyAway } from '../notify';
 import { rules } from './rules.svelte';
 import { settings } from './settings.svelte';
 import { ui } from './ui.svelte';
@@ -184,6 +187,8 @@ export interface ToolActivity {
 	at?: number;
 	/** ask_user only: what the user answered. */
 	answer?: string;
+	/** Set when the call wrote a file. */
+	change?: FileChange;
 }
 
 /** One live-turn segment: prose blocks, tool rows and mid-turn user lines in
@@ -651,12 +656,13 @@ export interface ChatStream {
 	 *  the answer; `class`+`target` drive the card's label. */
 	approval?: {
 		id: string;
-		class: 'write' | 'command';
+		class: 'write' | 'command' | 'browse' | 'tool';
 		target: string;
 		argv: string[];
 		cwd: string;
 		always: boolean;
 		forFolder: boolean;
+		diff: FileDiff | null;
 	};
 	/** A decision question (ask_user) waiting for the user: the turn is
 	 *  parked in Rust until chatQuestionAnswer delivers the chosen option
@@ -1957,6 +1963,7 @@ class ChatStore {
 							if (pending) {
 								pending.ok = result.ok;
 								pending.detail = result.detail;
+								if (result.change) pending.change = result.change;
 							}
 							break;
 						}
@@ -2027,8 +2034,10 @@ class ChatStore {
 								argv: event.payload.argv,
 								cwd: event.payload.cwd,
 								always: event.payload.always,
-								forFolder: event.payload.for_folder
+								forFolder: event.payload.for_folder,
+								diff: event.payload.diff
 							};
+							notifyAway(t('notify.approval'), event.payload.target);
 							break;
 						case 'question_request':
 							// The turn is parked in Rust until the user answers
@@ -2039,6 +2048,7 @@ class ChatStore {
 								question: event.payload.question,
 								options: event.payload.options
 							};
+							notifyAway(t('notify.question'), event.payload.question);
 							break;
 						case 'done': {
 							const text = state.text;
@@ -2047,7 +2057,7 @@ class ChatStore {
 							const segments = state.segments;
 							this.closeStream(conv.id);
 							this.writeFinal(conv!, assistantIndex, text, event.payload.usage ?? null, undefined, chars, tools, segments);
-							if (tools.some((tool) => tool.name === 'write_file' && tool.ok === true)) {
+							if (tools.some((tool) => tool.change)) {
 								// Files landed in the workspace: the explorer tree must
 								// show them without a manual collapse/expand.
 								void ui.reloadWorkspace();
@@ -2252,6 +2262,23 @@ class ChatStore {
 	/** Writes the final assistant message; single writer per turn.
 	 *  `historyChars` (the chars sent this turn) plus a reported
 	 *  `input_tokens` re-anchor the token estimate for the next turn. */
+	/** Takes back what a turn did to one file. */
+	async undoChange(message: ChatMsg, fullPath: string): Promise<void> {
+		const mine = (message.tools ?? []).flatMap((tool) =>
+			tool.change?.full_path === fullPath ? [tool.change] : []
+		);
+		const first = mine[0];
+		if (!first) return;
+		const done =
+			first.backup === null
+				? await ui.deleteEntry(fullPath)
+				: await ui.restoreVersion(fullPath, first.backup);
+		if (!done) return;
+		for (const change of mine) change.undone = true;
+		this.persistConversations();
+		void ui.reloadWorkspace();
+	}
+
 	private writeFinal(
 		conv: Conversation,
 		assistantIndex: number,
@@ -2282,6 +2309,9 @@ class ChatStore {
 			conv.contextBaseline = { tokens: usage.input_tokens, chars: historyChars };
 		}
 		conv.updatedAt = Date.now();
+		if (failure !== 'cancelled') {
+			notifyAway(t(failure ? 'notify.failed' : 'notify.done'), conv.title);
+		}
 		// persistConversations may set a quota error — a persistent state
 		// problem (the history is NOT saved) that must survive this turn.
 		const saved = this.persistConversations();

@@ -21,6 +21,8 @@ use crate::providers::ToolSpec;
 const MAX_READ_BYTES: usize = 64 * 1024;
 /// Write cap: a single generated source file, not a blob dump.
 const MAX_WRITE_BYTES: usize = 1024 * 1024;
+/// Largest file edit_file changes.
+const MAX_EDIT_BYTES: u64 = 5 * 1024 * 1024;
 /// Directory listing cap (names only, sorted).
 const MAX_LIST_ENTRIES: usize = 500;
 
@@ -30,20 +32,24 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "read_file".to_string(),
             description: "Read a text file from the opened workspace. \
-                          `path` is relative to the workspace root."
+                          `path` is relative to the workspace root. A long file comes in \
+                          parts: `offset` is the first line to return (1-based), `limit` \
+                          the number of lines."
                 .to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Path relative to the workspace root" }
+                    "path": { "type": "string", "description": "Path relative to the workspace root" },
+                    "offset": { "type": "integer", "description": "First line to return, from 1" },
+                    "limit": { "type": "integer", "description": "Number of lines to return" }
                 },
                 "required": ["path"]
             }),
         },
         ToolSpec {
             name: "write_file".to_string(),
-            description: "Create or overwrite a text file in the opened workspace. \
-                          Parent directories are created. `path` is relative to the \
+            description: "Create a text file in the opened workspace, or replace one \
+                          completely. To change part of a file use edit_file. Parent directories are created. `path` is relative to the \
                           workspace root; `content` is the full file content."
                 .to_string(),
             input_schema: json!({
@@ -53,6 +59,25 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                     "content": { "type": "string", "description": "Full file content" }
                 },
                 "required": ["path", "content"]
+            }),
+        },
+        ToolSpec {
+            name: "edit_file".to_string(),
+            description: "Change part of an existing text file in the opened workspace: \
+                          `old_text` is replaced by `new_text`, the rest of the file stays. \
+                          `old_text` must be copied exactly, indentation included, and occur \
+                          once; add surrounding lines until it does, or set `replace_all`. \
+                          Read the file first."
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Path relative to the workspace root" },
+                    "old_text": { "type": "string", "description": "The exact text to replace" },
+                    "new_text": { "type": "string", "description": "The text to put in its place" },
+                    "replace_all": { "type": "boolean", "description": "Replace every occurrence (default false)" }
+                },
+                "required": ["path", "old_text", "new_text"]
             }),
         },
         ToolSpec {
@@ -152,7 +177,7 @@ pub fn execute(name: &str, arguments: &str, root: &Path) -> Result<String, Strin
         serde_json::from_str(arguments).map_err(|e| format!("invalid arguments: {e}"))?;
     match name {
         "read_file" => read_file(&args, root),
-        "write_file" => write_file(&args, root),
+        "write_file" | "edit_file" => write_file(name, arguments, root),
         "list_dir" => list_dir(&args, root),
         other => Err(format!("unknown tool: {other}")),
     }
@@ -161,17 +186,44 @@ pub fn execute(name: &str, arguments: &str, root: &Path) -> Result<String, Strin
 fn read_file(args: &Value, root: &Path) -> Result<String, String> {
     let path = resolve_in_root(root, arg_path(args)?)?;
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let mut text = bytes;
-    let truncated = text.len() > MAX_READ_BYTES;
-    if truncated {
-        text.truncate(MAX_READ_BYTES);
+    let text = String::from_utf8_lossy(&bytes);
+    let first = arg_count(args, "offset").unwrap_or(1).max(1);
+    let limit = arg_count(args, "limit").unwrap_or(usize::MAX).max(1);
+    let total = text.lines().count();
+    if first > total && first > 1 {
+        return Err(format!("the file has only {total} lines"));
     }
-    let body = String::from_utf8_lossy(&text).into_owned();
-    Ok(if truncated {
-        format!("{body}\n[truncated at {MAX_READ_BYTES} bytes]")
-    } else {
-        body
-    })
+    let mut out = String::new();
+    let mut last = first - 1;
+    for line in text.split_inclusive('\n').skip(first - 1).take(limit) {
+        if out.len() + line.len() > MAX_READ_BYTES {
+            if out.is_empty() {
+                // One line longer than a whole read.
+                out.push_str(&line[..line.floor_char_boundary(MAX_READ_BYTES)]);
+                out.push_str("\n[this line is cut]");
+                last += 1;
+            }
+            break;
+        }
+        out.push_str(line);
+        last += 1;
+    }
+    if last < total {
+        out.push_str(&format!(
+            "\n[lines {first}-{last} of {total}; read on with offset {}]",
+            last + 1
+        ));
+    }
+    Ok(out)
+}
+
+/// A number argument; some models send it as text.
+fn arg_count(args: &Value, name: &str) -> Option<usize> {
+    let value = args.get(name)?;
+    let n = value
+        .as_u64()
+        .or_else(|| value.as_str()?.trim().parse().ok())?;
+    usize::try_from(n).ok()
 }
 
 /// The scratch prefix agent working files carry (plans, probes, workflow
@@ -226,64 +278,127 @@ fn ensure_norn_gitignored(root: &Path) -> Result<(), String> {
     std::fs::write(&path, updated).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// Where a write_file call will land and what it will write, without touching
-/// the disk: the backup of the old version is taken from there.
-pub(crate) fn write_plan(arguments: &str, root: &Path) -> Result<(PathBuf, String), String> {
+/// Where a write call will land and what the file will hold then, without
+/// touching the disk: the card's diff and the backup are taken from it.
+pub(crate) fn write_plan(
+    name: &str,
+    arguments: &str,
+    root: &Path,
+) -> Result<(PathBuf, String), String> {
     let args: Value =
         serde_json::from_str(arguments).map_err(|e| format!("invalid arguments: {e}"))?;
     let given = resolve_in_root(root, arg_path(&args)?)?;
     let path = match (given.parent() == Some(root), given.file_name()) {
-        (true, Some(name)) if looks_like_scratch(&name.to_string_lossy()) => {
-            root.join(".norn").join(name)
+        (true, Some(file)) if looks_like_scratch(&file.to_string_lossy()) => {
+            root.join(".norn").join(file)
         }
         _ => given,
     };
-    let content = args.get("content").and_then(Value::as_str).unwrap_or("");
-    Ok((path, content.to_string()))
-}
-
-fn write_file(args: &Value, root: &Path) -> Result<String, String> {
-    let given = resolve_in_root(root, arg_path(args)?)?;
-    let mut redirected_from: Option<PathBuf> = None;
-    let path = match (given.parent() == Some(root), given.file_name()) {
-        (true, Some(name)) if looks_like_scratch(&name.to_string_lossy()) => {
-            let parked = park_scratch(root, &name.to_string_lossy())?;
-            redirected_from = Some(given.clone());
-            parked
-        }
-        _ => given,
+    let text_arg = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("missing or invalid '{key}' argument"))
     };
-    let content = args
-        .get("content")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "missing or invalid 'content' argument".to_string())?;
+    if name == "edit_file" {
+        let size = std::fs::metadata(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+            .len();
+        if size > MAX_EDIT_BYTES {
+            return Err(format!(
+                "the file exceeds the {MAX_EDIT_BYTES} byte edit cap"
+            ));
+        }
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let old = String::from_utf8(bytes)
+            .map_err(|_| "the file is not UTF-8 text and cannot be edited".to_string())?;
+        let all = args
+            .get("replace_all")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let next = replace_in(&old, text_arg("old_text")?, text_arg("new_text")?, all)?;
+        return Ok((path, next));
+    }
+    let content = text_arg("content")?;
     if content.len() > MAX_WRITE_BYTES {
         return Err(format!(
             "content exceeds the {MAX_WRITE_BYTES} byte write cap"
         ));
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    // A model that read only the start of a file would drop the rest.
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_READ_BYTES as u64) {
+        return Err(
+            "this file is too long to be replaced as a whole; change it with edit_file".to_string(),
+        );
     }
+    Ok((path, content.to_string()))
+}
+
+fn replace_in(text: &str, old: &str, new: &str, all: bool) -> Result<String, String> {
+    if old.is_empty() {
+        return Err("old_text is empty".to_string());
+    }
+    // Models write plain line feeds; a Windows file keeps its own line ends.
+    let windows = text.contains("\r\n") && !text.replace("\r\n", "").contains('\n');
+    let fit = |s: &str| {
+        if windows {
+            s.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            s.to_string()
+        }
+    };
+    let (old, new) = (fit(old), fit(new));
+    if old == new {
+        return Err("old_text and new_text are the same".to_string());
+    }
+    match text.matches(&old).count() {
+        0 => Err(
+            "old_text was not found in the file; read it again and copy the text exactly"
+                .to_string(),
+        ),
+        n if n > 1 && !all => Err(format!(
+            "old_text occurs {n} times in the file; add surrounding lines or set replace_all"
+        )),
+        _ => Ok(text.replace(&old, &new)),
+    }
+}
+
+fn write_file(name: &str, arguments: &str, root: &Path) -> Result<String, String> {
+    let (path, content) = write_plan(name, arguments, root)?;
+    let scratch = path.parent() == Some(root.join(".norn").as_path())
+        && path
+            .file_name()
+            .is_some_and(|f| looks_like_scratch(&f.to_string_lossy()));
+    if scratch && let Some(file) = path.file_name() {
+        park_scratch(root, &file.to_string_lossy())?;
+    }
+    let parent = path.parent().unwrap_or(root);
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     // Atomic: write a sibling temp file, then rename over the target, so a
     // crash mid-write cannot leave a half-written source file.
-    let temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(root))
+    let temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|e| format!("cannot create temp file: {e}"))?;
-    std::fs::write(temp.path(), content)
+    std::fs::write(temp.path(), &content)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    // A script stays executable.
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::metadata(&path) {
+        let _ = std::fs::set_permissions(temp.path(), meta.permissions());
+    }
     let written = path.display().to_string();
-    temp.persist(path)
+    temp.persist(&path)
         .map_err(|e| format!("cannot replace {written}: {e}"))?;
-    let note = match &redirected_from {
-        Some(orig) => format!(
-            " (scratch write redirected from {} to .norn/ — keep future \
-             working files in .norn/)",
-            orig.display()
-        ),
-        None => String::new(),
+    let note = if scratch {
+        " (scratch files belong in .norn/ — keep future working files in .norn/)"
+    } else {
+        ""
     };
-    Ok(format!("wrote {} bytes to {written}{note}", content.len()))
+    Ok(if name == "edit_file" {
+        format!("changed {written}{note}")
+    } else {
+        format!("wrote {} bytes to {written}{note}", content.len())
+    })
 }
 
 fn list_dir(args: &Value, root: &Path) -> Result<String, String> {
@@ -410,6 +525,50 @@ mod tests {
         assert_eq!(read, "<h1>hi</h1>");
         let listed = execute("list_dir", &json!({ "path": "site" }).to_string(), root).unwrap();
         assert_eq!(listed, "index.html");
+    }
+
+    #[test]
+    fn an_edit_changes_one_place_and_keeps_the_line_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "eins\r\nzwei ü\r\ndrei\r\nzwei ü\r\n").unwrap();
+        let edit = |old: &str, new: &str, all: bool| {
+            let args =
+                json!({ "path": "a.txt", "old_text": old, "new_text": new, "replace_all": all });
+            execute("edit_file", &args.to_string(), dir.path())
+        };
+        edit("eins\nzwei ü", "eins\nneu\n2", false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "eins\r\nneu\r\n2\r\ndrei\r\nzwei ü\r\n"
+        );
+        assert!(edit("fehlt", "x", false).unwrap_err().contains("not found"));
+        assert!(edit("i", "x", false).unwrap_err().contains("times"));
+        assert!(edit("", "x", false).is_err());
+        edit("ei", "EI", true).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("EIns\r\n"));
+        let gone = json!({ "path": "b.txt", "old_text": "a", "new_text": "b" });
+        assert!(execute("edit_file", &gone.to_string(), dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_long_file_is_read_in_parts_and_not_replaced_blindly() {
+        let dir = tempfile::tempdir().unwrap();
+        let text: String = (1..=20_000).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(dir.path().join("long.txt"), &text).unwrap();
+        let read = |args: Value| execute("read_file", &args.to_string(), dir.path());
+        let part = read(json!({ "path": "long.txt", "offset": 5, "limit": "2" })).unwrap();
+        assert!(part.starts_with("line 5\nline 6\n\n[lines 5-6 of 20000; read on with offset 7]"));
+        let mut seen = 0;
+        while seen < 20_000 {
+            let part = read(json!({ "path": "long.txt", "offset": seen + 1 })).unwrap();
+            seen += part.lines().filter(|l| l.starts_with("line ")).count();
+        }
+        assert_eq!(seen, 20_000);
+        assert!(read(json!({ "path": "long.txt", "offset": 30_000 })).is_err());
+        let write = json!({ "path": "long.txt", "content": "x" });
+        let err = execute("write_file", &write.to_string(), dir.path()).unwrap_err();
+        assert!(err.contains("edit_file"), "{err}");
     }
 
     /// Scratch writes at the workspace root park in `.norn/` (and the git
