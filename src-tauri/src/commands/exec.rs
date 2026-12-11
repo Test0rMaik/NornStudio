@@ -140,7 +140,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                       stdout/stderr come back with the exit code. Set `background` \
                       for a program that keeps running (a dev server, a watcher): \
                       it runs on in the terminal and the call returns after a few \
-                      seconds with the output so far and the command's number."
+                      seconds with the output so far and the command's number. \
+                      Start a program the user should see (a desktop app, a built \
+                      .exe) the same way, directly with `background`, not through \
+                      `start`, `Start-Process` or `open`: those return at once and \
+                      hide a crash, while here a program that ends within those \
+                      seconds comes back with its exit code and error output."
             .to_string(),
         input_schema: json!({
             "type": "object",
