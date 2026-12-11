@@ -1,9 +1,10 @@
 <script lang="ts">
 /**
  * Projects sidebar view: every project with its chat sessions as a tree
- * (project → sessions), above it the latest chats of all projects, below the
- * chats of no project. Opening a session opens its project first. The ⋯ menu
- * also relinks a moved folder, removes a project and assigns a global chat.
+ * (project → sessions), then the chats of no project and last the latest
+ * chats that no open group above shows. Opening a session opens its project
+ * first. The ⋯ menu also relinks a moved folder, removes a project and
+ * assigns a global chat.
  */
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { onMount, tick } from 'svelte';
@@ -87,10 +88,21 @@ const projects = $derived(
 const sessions = $derived(
 	chat.conversations.filter((c) => c.title || c.messages.length > 0 || c.id === chat.activeId)
 );
-/** By last message, so a mere switch moves no row. */
+/** Whether a chat already shows in an open group above. */
+function shownAbove(c: Conversation): boolean {
+	const key = c.workspace ?? 'global';
+	if (collapsed.has(key)) return false;
+	return c.workspace === undefined || workspaces.projects.some((p) => p.path === c.workspace);
+}
+/** The project a recent chat belongs to; nothing for a chat of no project. */
+function projectOf(c: Conversation): string {
+	return workspaces.projects.find((p) => p.path === c.workspace)?.label ?? '';
+}
+/** By last message, so a mere switch moves no row; only chats not already
+ *  in an open group above. */
 const recent = $derived(
 	sessions
-		.filter((c) => c.messages.length > 0)
+		.filter((c) => c.messages.length > 0 && !shownAbove(c))
 		.sort((a, b) => b.updatedAt - a.updatedAt)
 		.slice(0, RECENT_COUNT)
 );
@@ -272,7 +284,7 @@ function commitRename(): void {
 		{#each list as c (c.id)}
 			<div
 				class="row session"
-				class:active={chat.activeId === c.id}
+				class:active={chat.activeId === c.id && key !== RECENT}
 				role="group"
 				oncontextmenu={(e) => openMenu(e, c, key)}
 			>
@@ -286,6 +298,9 @@ function commitRename(): void {
 						ondblclick={() => void startRename(key, c.id, c.title)}
 					>
 						<span class="text">{c.title || t('chat.newChat')}</span>
+						{#if key === RECENT && projectOf(c)}
+							<span class="where">{projectOf(c)}</span>
+						{/if}
 					</button>
 					{@render dot([c])}
 					<button
@@ -434,6 +449,16 @@ function commitRename(): void {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.where {
+		flex: none;
+		max-width: 40%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		margin-left: auto;
+		font-size: 11px;
+		color: var(--fg-muted);
 	}
 	.chevron {
 		flex: none;

@@ -1096,6 +1096,11 @@ function onKeydown(e: KeyboardEvent): void {
 	}
 }
 
+/** With the session tree open the chat needs neither tabs nor the new-chat
+ *  button: the tree picks and adds chats. Only the ⋯ menu stays, floating
+ *  in the corner, so the chat gets the full height. */
+const pickedLeft = $derived(ui.sidebarView === 'core.projects' || ui.sidebarView === 'core.sessions');
+
 function newChat(): void {
 	const provider = chat.activeProvider ?? chat.providers[0];
 	if (!provider) {
@@ -1233,13 +1238,13 @@ function newChat(): void {
 {/snippet}
 
 <div class="chat">
-	<header class="bar">
+	<header class="bar" class:floating={pickedLeft}>
 		<!-- History switcher: only once there is something to switch between
 		     (a lone/absent conversation made this look like a broken, empty
 		     provider dropdown — user screenshot 2026-12-06). The provider
 		     picker lives in the status strip below. -->
 		<!-- Picked from the session list on the left, a chat needs no tab. -->
-		{#if chat.chatTabs.length > 0 && ui.sidebarView !== 'core.projects' && ui.sidebarView !== 'core.sessions'}
+		{#if chat.chatTabs.length > 0 && !pickedLeft}
 			<!-- Chat tabs (4b/4c): one tab per open conversation; clicking switches
 			     the conversation. The dot marks the tab that streams, the amber dot
 			     one holding a parked approval; tabs drag-reorder, middle-click closes. -->
@@ -1326,10 +1331,12 @@ function newChat(): void {
 				{/each}
 			</div>
 		{/if}
-		<button class="quiet" onclick={newChat} title={t('chat.newChat')} aria-label={t('chat.newChat')}
-			>+</button
-		>
-		<span class="spacer"></span>
+		{#if !pickedLeft}
+			<button class="quiet" onclick={newChat} title={t('chat.newChat')} aria-label={t('chat.newChat')}
+				>+</button
+			>
+			<span class="spacer"></span>
+		{/if}
 		<div class="rules-wrap" bind:this={moreWrap}>
 			<button
 				class="quiet"
@@ -2188,6 +2195,17 @@ function newChat(): void {
 		flex: none;
 		padding: 0 14px;
 		border-bottom: 1px solid var(--border);
+	}
+	.bar.floating {
+		position: absolute;
+		top: 6px;
+		right: 22px;
+		z-index: 5;
+		height: auto;
+		padding: 0;
+		border-bottom: none;
+		background: var(--bg-main);
+		border-radius: 6px;
 	}
 	/* The conversation <select>'s label rule died with the select: the chat
 	   tab bar (4b) replaced it and carries its own labels. */

@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.30.27] - 2026-12-11
-
 ### Added
 
 - **Targeted file edits** — the model changes a passage of a file
@@ -41,6 +39,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are added in the settings; their variables and headers go to the key store.
   Every call asks first, "always" holds for one tool in one conversation.
 
+### Changed
+
+- **Starting programs** — the model is told to start a desktop program
+  directly and in the background instead of through `start`, so a crash
+  right after the start comes back to it with the error.
+
+- **Projects in the sidebar** — the Projects entry opens the project tree in
+  the sidebar: every project with its chats, the chats of no project and the
+  latest chats not already shown above, with their project; rename, relink,
+  remove, import and assigning a chat to a project. The sessions tree is back
+  to its first, plain form. While either tree is open the chat has no bar
+  above it, only the ⋯ menu in its corner, and the open chat is marked once.
+
+## [0.30.27] - 2026-12-11
+
+### Added
+
 - **Command approval mode** — the rights menu picks how a conversation
   handles commands: guarded (the default) runs the safe and allowed ones and
   asks before the rest, or everything runs without asking and only the hard
@@ -49,14 +64,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Chat text size** — a setting scales the chat's text in correct proportion
   (small, normal, large, extra large); it applies immediately and is
   remembered. Normal keeps the design's size.
-
-### Changed
-
-- **Projects in the sidebar** — the Projects entry opens the project tree in
-  the sidebar: the latest chats, every project with its chats and the chats of
-  no project, with rename, relink, remove, import and assigning a chat to a
-  project. The sessions tree is back to its first, plain form. While the
-  projects or the sessions tree is open, the chat shows no tabs.
 
 ### Fixed
 
