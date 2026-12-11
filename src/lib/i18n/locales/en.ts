@@ -316,7 +316,7 @@ export default {
 	'chat.commandMode': 'Commands',
 	'chat.commandMode.manual': 'Manual — ask each',
 	'chat.commandMode.auto': 'Auto — safe pass',
-	'chat.commandModeHint': 'Manual asks before every command. Auto runs what passes the safety checks and pauses for risky ones. Off (manual) by default; pick it actively.',
+	'chat.commandModeHint': 'Manual asks before every command, but its card can still remember one command or the project set. Auto runs what passes the safety checks and pauses for risky ones. Off (manual) by default; pick it actively.',
 	'chat.autoApprove': 'Auto-approve',
 	'chat.autoApproveHint': 'The model changes files in this chat without asking. Commands, scripts, build files and git internals still ask. Per conversation; off by default.',
 	'chat.approvalTitle': 'The model wants to run this command:',
