@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The chat history saves to disk** — the history lived in the webview's
+  local storage, whose fixed size a history with many images could exhaust
+  ("The chat history could not be saved"). It now lives in one atomically
+  written file in the config directory; an existing history migrates once and
+  frees the local-storage quota.
+
 ## [0.30.27] - 2026-12-11
 
 ### Added

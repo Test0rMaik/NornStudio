@@ -627,6 +627,24 @@ export function checkpointRead(conversationId: string, id: string): Promise<unkn
 	return invoke<unknown>('checkpoint_read', { conversationId, id });
 }
 
+/** The chat history document as raw JSON; null when nothing was ever stored.
+ *  The document lives on disk (config dir), not in the webview's localStorage,
+ *  whose fixed quota heavy histories exhaust. */
+export function conversationsLoad(): Promise<string | null> {
+	return invoke<string | null>('conversations_load');
+}
+
+/** Replaces the chat history document atomically with `json`. */
+export function conversationsSave(json: string): Promise<void> {
+	return invoke<void>('conversations_save', { json });
+}
+
+/** Sets an unreadable history document aside, so the next save cannot
+ *  overwrite bytes that could not be parsed. */
+export function conversationsSetAside(): Promise<void> {
+	return invoke<void>('conversations_set_aside');
+}
+
 /** The code-editor path of a conversation's memory doc (created empty on
  *  demand; the runner injects it into chat turns' system section). */
 export function memoryPath(conversationId: string): Promise<string> {
