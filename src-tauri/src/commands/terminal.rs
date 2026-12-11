@@ -127,6 +127,7 @@ impl Handle {
     }
 
     /// Appends raw output bytes.
+    #[cfg(test)]
     pub fn push(&self, bytes: &[u8]) {
         push(self.id, bytes);
     }
