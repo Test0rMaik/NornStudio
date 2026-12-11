@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also as Snap or Flatpak). The model can open, read, click, type and scroll
   through it and sees console errors; with a vision model also a screenshot.
   Local pages are free, another site asks first; the browser runs with an
-  empty profile that is deleted afterwards.
+  empty profile that is deleted afterwards. Opening another project closes it.
 
 - **MCP servers** — tools of outside MCP servers (program or HTTP address)
   are added in the settings; their variables and headers go to the key store.
