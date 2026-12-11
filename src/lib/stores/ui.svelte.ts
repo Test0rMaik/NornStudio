@@ -330,17 +330,20 @@ class UiStore {
 
 	/** Brings an overwritten version of a file back. An open tab is reopened;
 	 *  one with unsaved edits asks first and can call it off. */
-	async restoreVersion(path: string, atMs: number): Promise<void> {
+	async restoreVersion(path: string, atMs: number): Promise<boolean> {
 		const wasOpen = this.tabs.some((tab) => tab.path === path);
 		if (wasOpen) this.closeTab(path);
-		if (this.tabs.some((tab) => tab.path === path)) return;
+		if (this.tabs.some((tab) => tab.path === path)) return false;
+		let done = false;
 		try {
 			await fileBackupRestore(path, atMs);
+			done = true;
 			this.setStatus(t('explorer.restored'), 'ok');
 		} catch (err) {
 			this.setStatus(String(err));
 		}
 		if (wasOpen) await this.openFile(path);
+		return done;
 	}
 
 	closeTab(path: string): void {
@@ -686,23 +689,23 @@ class UiStore {
 	/** Deletes a tree entry PERMANENTLY (no trash — the user's decision for
 	 *  2.5). Directories go with everything inside; open tabs in the subtree
 	 *  are closed first, after the usual dirty-tab confirm. */
-	async deleteEntry(path: string): Promise<void> {
+	async deleteEntry(path: string): Promise<boolean> {
 		const name = baseName(path);
-		if (!window.confirm(t('explorer.trashConfirm').replace('{name}', name))) return;
+		if (!window.confirm(t('explorer.trashConfirm').replace('{name}', name))) return false;
 		const doomed = this.tabs.filter((tab) => pathWithin(path, tab.path) !== null);
 		if (doomed.some((tab) => tab.dirty) && !window.confirm(t('editor.discardTabsConfirm'))) {
-			return;
+			return false;
 		}
 		try {
 			await fsDelete(path);
 		} catch {
 			// No trash there (a network drive): for good, if that is wanted.
-			if (!window.confirm(t('explorer.deleteConfirm').replace('{name}', name))) return;
+			if (!window.confirm(t('explorer.deleteConfirm').replace('{name}', name))) return false;
 			try {
 				await fsDelete(path, true);
 			} catch (err) {
 				this.setStatus(String(err));
-				return;
+				return false;
 			}
 		}
 		this.tabs = this.tabs.filter((tab) => !doomed.includes(tab));
@@ -722,6 +725,7 @@ class UiStore {
 		}
 		this.setStatus(t('explorer.deleted').replace('{name}', name), 'ok');
 		void git.refresh();
+		return true;
 	}
 }
 

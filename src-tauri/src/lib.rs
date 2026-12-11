@@ -26,6 +26,7 @@ pub fn run() {
     builder
         // Folder picker for "Open Folder…" in the explorer view.
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         // Remembers window size/position across sessions.
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(commands::runner::ChatState::default())
@@ -35,6 +36,7 @@ pub fn run() {
         .on_window_event(commands::lifecycle::on_window_event)
         .setup(|app| {
             commands::lifecycle::migrate_config_dir(app.handle());
+            commands::terminal::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -48,6 +50,22 @@ pub fn run() {
             commands::fs::fs_create_file,
             commands::fs::fs_rename,
             commands::fs::fs_delete,
+            commands::changes::file_change_diff,
+            commands::search::project_search,
+            commands::terminal::terminal_list,
+            commands::mcp::mcp_config,
+            commands::mcp::mcp_config_save,
+            commands::mcp::mcp_status,
+            commands::preview::preview_open,
+            commands::preview::preview_nav,
+            commands::preview::preview_resize,
+            commands::preview::preview_device,
+            commands::preview::preview_input,
+            commands::preview::preview_close,
+            commands::preview::preview_status,
+            commands::terminal::terminal_output,
+            commands::terminal::terminal_stop,
+            commands::terminal::terminal_close,
             commands::keys::key_status,
             commands::keys::vault_unlock,
             commands::keys::vault_lock,

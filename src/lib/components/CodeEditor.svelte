@@ -16,22 +16,10 @@ import { basicSetup } from 'codemirror';
 import {
 	defaultHighlightStyle,
 	HighlightStyle,
-	StreamLanguage,
 	syntaxHighlighting
 } from '@codemirror/language';
 import { classHighlighter, tags as t, type Highlighter } from '@lezer/highlight';
-import { javascript } from '@codemirror/lang-javascript';
-import { json } from '@codemirror/lang-json';
-import { markdown } from '@codemirror/lang-markdown';
-import { rust } from '@codemirror/lang-rust';
-import { python } from '@codemirror/lang-python';
-import { yaml } from '@codemirror/lang-yaml';
-import { css } from '@codemirror/lang-css';
-import { html } from '@codemirror/lang-html';
-import { xml } from '@codemirror/lang-xml';
-import { sql } from '@codemirror/lang-sql';
-import { cpp } from '@codemirror/lang-cpp';
-import { shell } from '@codemirror/legacy-modes/mode/shell';
+import { languageFor } from '../languages';
 import { classExt } from '../media';
 
 let {
@@ -73,58 +61,6 @@ const nornTheme = EditorView.theme({
 	'.cm-activeLine': { backgroundColor: 'var(--bg-hover)' }
 });
 
-/** Picks a CM6 language extension from the file name; plain text otherwise. */
-function languageExtension(name: string): Extension {
-	const ext = classExt(name);
-	switch (ext) {
-		case 'ts':
-		case 'tsx':
-		case 'js':
-		case 'jsx':
-		case 'mjs':
-		case 'cjs':
-			return javascript({ typescript: true, jsx: true });
-		case 'json':
-			return json();
-		case 'md':
-		case 'markdown':
-			return markdown();
-		case 'rs':
-			return rust();
-		case 'py':
-			return python();
-		case 'yaml':
-		case 'yml':
-			return yaml();
-		case 'css':
-			return css();
-		case 'html':
-		case 'htm':
-			return html();
-		case 'xml':
-		case 'svg':
-			return xml();
-		case 'sql':
-			return sql();
-		case 'c':
-		case 'cc':
-		case 'cpp':
-		case 'cxx':
-		case 'h':
-		case 'hh':
-		case 'hpp':
-		case 'hxx':
-			return cpp();
-		case 'sh':
-		case 'bash':
-		case 'zsh':
-		case 'ksh':
-			return StreamLanguage.define(shell);
-		default:
-			return [];
-	}
-}
-
 /** Two highlighters, one job. The default style carries the light-theme
  *  colors but its class names are generated at runtime, so the dark CSS
  *  cannot key on them; `classHighlighter` assigns the stable `tok-*` names
@@ -158,7 +94,7 @@ function build(): void {
 	const initialDoc = untrack(() => doc);
 	const extensions: Extension[] = [
 		basicSetup,
-		languageExtension(filename),
+		languageFor(classExt(filename)) ?? [],
 		syntaxHighlighting(nornHighlighter),
 		syntaxHighlighting(nornClasses),
 		nornTheme,

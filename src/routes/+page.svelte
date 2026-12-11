@@ -15,7 +15,6 @@ import {
 	ICON_CHAT,
 	ICON_GIT,
 	ICON_JOURNAL,
-	ICON_PROJECTS,
 	ICON_RULES,
 	ICON_SETTINGS,
 	ICON_SKILLS,
@@ -28,6 +27,10 @@ import { baseName } from '../lib/paths';
 import { workspaces } from '../lib/stores/workspaces.svelte';
 import { noteVisit, switchBack } from '../lib/sessions';
 import { appInfo, type AppInfo } from '../lib/ipc';
+import { preview } from '../lib/stores/preview.svelte';
+import { terminal } from '../lib/stores/terminal.svelte';
+import PreviewPanel from '../lib/components/PreviewPanel.svelte';
+import TerminalPanel from '../lib/components/TerminalPanel.svelte';
 import { t } from '../lib/i18n';
 
 let info = $state<AppInfo | null>(null);
@@ -38,11 +41,16 @@ let mainComponent = $state<Component | null>(null);
 const SIDEBAR_WIDTH_KEY = 'ai-studio.sidebar-width';
 let sidebarWidth = $state(260);
 let dragging = $state(false);
+let draggingPreview = $state(false);
+let draggingTerminal = $state(false);
+let terminalHeight = $state(Number(localStorage.getItem('norn.terminal.height')) || 220);
 
 onMount(async () => {
 	const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
 	if (saved >= 180 && saved <= 720) sidebarWidth = saved;
 	void restoreView();
+	void terminal.init();
+	void preview.init();
 	info = await appInfo();
 	// No skills scan here: ChatView's mount preload runs the same scan
 	// (pruning included) to fill the /name picker — a second scan at startup
@@ -103,7 +111,19 @@ $effect(() => {
 		});
 });
 
-const sidebars = $derived(sidebarModules());
+// Projects come right below the explorer.
+const sidebars = $derived.by(() => {
+	const list = sidebarModules().filter((m) => m.id !== 'core.projects');
+	const projects = sidebarModules().find((m) => m.id === 'core.projects');
+	if (projects) list.splice(list.findIndex((m) => m.id === 'core.explorer') + 1, 0, projects);
+	return list;
+});
+
+function toggleSidebar(id: string): void {
+	ui.sidebarView = ui.sidebarView === id ? null : id;
+	// The project tree on the left, the chat beside it.
+	if (ui.sidebarView === 'core.projects' && ui.workspacePath) ui.mainView = 'core.chat';
+}
 // Local AI Tools (Phase 1b): main-surface module with a fixed activity-bar
 // entry (like Chat), hidden when the module is deactivated in Settings.
 const toolsModule = allModules().find((m) => m.id === 'core.tools');
@@ -257,7 +277,7 @@ function moduleLabel(mod: { id: string; name: string }): string {
 				class:active={ui.sidebarView === mod.id}
 				data-tip={moduleLabel(mod)}
 				aria-label={moduleLabel(mod)}
-				onclick={() => (ui.sidebarView = ui.sidebarView === mod.id ? null : mod.id)}
+				onclick={() => toggleSidebar(mod.id)}
 			>
 				<svg
 					viewBox="0 0 24 24"
@@ -297,29 +317,6 @@ function moduleLabel(mod: { id: string; name: string }): string {
 				{@html ICON_CHAT}
 			</svg>
 		</button>
-		<!-- Projects (4a): the organisation page below the workspace home. -->
-		{#if projectsModule && isActive(projectsModule)}
-			<button
-				class:active={ui.mainView === 'core.projects'}
-				data-tip={moduleLabel(projectsModule)}
-				aria-label={moduleLabel(projectsModule)}
-				onclick={() => toggleMain('core.projects')}
-			>
-				<svg
-					viewBox="0 0 24 24"
-					width="20"
-					height="20"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.75"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<!-- Strato-set inner markup (assets/icons/strato). -->
-					{@html ICON_PROJECTS}
-				</svg>
-			</button>
-		{/if}
 		<!-- Rules (Phase 5): all rule sources on one page, below Projects. -->
 		{#if rulesModule && isActive(rulesModule)}
 			<button
@@ -503,6 +500,8 @@ function moduleLabel(mod: { id: string; name: string }): string {
 	{/if}
 
 	<main class="main">
+		<div class="work">
+		<div class="work-main">
 		{#if mainComponent}
 			{@const Main = mainComponent}
 			<Main />
@@ -536,6 +535,56 @@ function moduleLabel(mod: { id: string; name: string }): string {
 				{/if}
 			</div>
 		{/if}
+		</div>
+		{#if preview.shown}
+			<div
+				class="splitter-v"
+				class:dragging={draggingPreview}
+				role="separator"
+				aria-orientation="vertical"
+				aria-label={t('preview.resize')}
+				tabindex="-1"
+				onpointerdown={(e) => {
+					(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+					draggingPreview = true;
+				}}
+				onpointermove={(e) => {
+					if (!draggingPreview) return;
+					preview.width = Math.min(window.innerWidth - 420, Math.max(320, preview.width - e.movementX));
+				}}
+				onlostpointercapture={() => {
+					draggingPreview = false;
+					preview.saveWidth();
+				}}
+			></div>
+			<div class="work-side" style:width="{preview.width}px">
+				<PreviewPanel />
+			</div>
+		{/if}
+		</div>
+		{#if terminal.open}
+			<div
+				class="splitter-h"
+				class:dragging={draggingTerminal}
+				role="separator"
+				aria-orientation="horizontal"
+				aria-label={t('terminal.resize')}
+				tabindex="-1"
+				onpointerdown={(e) => {
+					(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+					draggingTerminal = true;
+				}}
+				onpointermove={(e) => {
+					if (!draggingTerminal) return;
+					terminalHeight = Math.min(window.innerHeight - 200, Math.max(100, terminalHeight - e.movementY));
+				}}
+				onlostpointercapture={() => {
+					draggingTerminal = false;
+					localStorage.setItem('norn.terminal.height', String(Math.round(terminalHeight)));
+				}}
+			></div>
+			<TerminalPanel height={terminalHeight} />
+		{/if}
 	</main>
 
 	<footer class="statusbar">
@@ -547,11 +596,11 @@ function moduleLabel(mod: { id: string; name: string }): string {
 			role="button"
 			tabindex="0"
 			onclick={() => {
-				if (projectsModule && isActive(projectsModule)) ui.mainView = 'core.projects';
+				if (projectsModule && isActive(projectsModule)) ui.sidebarView = 'core.projects';
 			}}
 			onkeydown={(e) => {
 				if ((e.key === 'Enter' || e.key === ' ') && projectsModule && isActive(projectsModule)) {
-					ui.mainView = 'core.projects';
+					ui.sidebarView = 'core.projects';
 				}
 			}}
 		>
@@ -585,6 +634,22 @@ function moduleLabel(mod: { id: string; name: string }): string {
 			>
 		{/if}
 		<span class="spacer"></span>
+		<button
+			type="button"
+			class="status-toggle"
+			class:on={terminal.open}
+			onclick={() => (terminal.open = !terminal.open)}
+		>
+			{terminal.running > 0
+				? t('terminal.runningCount').replace('{n}', String(terminal.running))
+				: t('terminal.title')}
+		</button>
+		<button
+			type="button"
+			class="status-toggle"
+			class:on={preview.shown}
+			onclick={() => (preview.shown = !preview.shown)}>{t('preview.title')}</button
+		>
 		{#if info}<span>{info.name} {info.version}</span>{/if}
 	</footer>
 </div>
@@ -676,9 +741,69 @@ function moduleLabel(mod: { id: string; name: string }): string {
 	}
 	.main {
 		grid-area: main;
+		display: flex;
+		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
 		overflow: hidden;
+	}
+	.work {
+		display: flex;
+		flex: 1;
+		min-height: 0;
+	}
+	.work-main {
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+		overflow: hidden;
+	}
+	.work-side {
+		flex: none;
+		min-width: 0;
+		border-left: 1px solid var(--border);
+	}
+	.splitter-v {
+		flex: none;
+		width: 5px;
+		margin-right: -5px;
+		position: relative;
+		z-index: 5;
+		cursor: col-resize;
+		touch-action: none;
+	}
+	.splitter-v:hover,
+	.splitter-v.dragging {
+		background: var(--accent);
+	}
+	.splitter-h {
+		flex: none;
+		height: 5px;
+		margin-bottom: -5px;
+		position: relative;
+		z-index: 5;
+		cursor: row-resize;
+		touch-action: none;
+	}
+	.splitter-h:hover,
+	.splitter-h.dragging {
+		background: var(--accent);
+	}
+	.status-toggle {
+		height: 18px;
+		padding: 0 8px;
+		border: none;
+		border-radius: 4px;
+		background: none;
+		font-size: 11px;
+		color: var(--fg-muted);
+	}
+	.status-toggle:hover {
+		background: var(--bg-hover);
+		color: var(--fg);
+	}
+	.status-toggle.on {
+		color: var(--fg);
 	}
 	.welcome {
 		display: grid;

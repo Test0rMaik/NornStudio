@@ -8,6 +8,7 @@ import { settings, type ThemeMode, type LanguageMode, type ChatTextSize } from '
 import { allModules, isActive } from '../modules/registry';
 import type { ModuleSettingSchema } from '../modules/types';
 import { t } from '../i18n';
+import McpSettings from '../components/McpSettings.svelte';
 
 // The settings module is the shell's own entry point and always active,
 // so it is not offered as a toggleable module here.
@@ -80,6 +81,17 @@ function currentValue(moduleId: string, schema: ModuleSettingSchema): string {
 		<p class="hint">{t('settings.chatTextSizeHint')}</p>
 	</div>
 
+	<div class="field">
+		<label class="toggle">
+			<input
+				type="checkbox"
+				checked={settings.notifications}
+				onchange={(e) => settings.setNotifications(e.currentTarget.checked)}
+			/>
+			<span>{t('settings.notifications')}</span>
+		</label>
+	</div>
+
 	<!-- Web tools (Phase 1d): the global opt-out. Off removes web_search/
 	     web_fetch from EVERY conversation; the per-conversation toggle in the
 	     chat bar can only narrow further. -->
@@ -109,6 +121,8 @@ function currentValue(moduleId: string, schema: ModuleSettingSchema): string {
 		</label>
 		<p class="hint">{t('settings.commandToolsHint')}</p>
 	</div>
+
+	<McpSettings />
 
 	<h2>{t('settings.modules')}</h2>
 	<p class="hint">{t('settings.modulesHint')}</p>

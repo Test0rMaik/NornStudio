@@ -261,6 +261,10 @@ pub enum ActionClass {
     Write,
     /// Run one argv command.
     Command,
+    /// Let the model open another site in the preview.
+    Browse,
+    /// A tool of an MCP server.
+    Tool,
 }
 
 /// One ask_user option on the wire: the card renders label + an optional
@@ -306,6 +310,9 @@ pub enum ChatEvent {
         name: String,
         ok: bool,
         detail: String,
+        /// Set when the call wrote a file.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        change: Option<crate::commands::changes::FileChange>,
     },
     /// The model requested the tool but it never ran: the tool loop ended
     /// (round limit, tools off). Kept apart from `ToolResult` so an unrun
@@ -347,6 +354,8 @@ pub enum ChatEvent {
         always: bool,
         /// "Always" covers the whole folder instead of this one command.
         for_folder: bool,
+        /// Writes: what would change in the file.
+        diff: Option<crate::commands::changes::FileDiff>,
     },
     /// The model called ask_user (decision question): the turn PAUSES until
     /// `chat_question_answer` delivers the chosen option or free text, which

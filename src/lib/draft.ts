@@ -17,7 +17,7 @@ export function draftPath(args: string): string {
 
 /** The still-escaped `content` value received so far, or null before it starts. */
 function rawContent(args: string): string | null {
-	const match = /"content"\s*:\s*"/.exec(args);
+	const match = /"(?:content|new_text)"\s*:\s*"/.exec(args);
 	if (!match) return null;
 	const start = match.index + match[0].length;
 	let end = start;

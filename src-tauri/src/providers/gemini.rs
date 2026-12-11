@@ -73,10 +73,11 @@ fn content_for(m: &ChatMessage) -> serde_json::Value {
             .ok()
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({ "result": m.content }));
-        return json!({
-            "role": "user",
-            "parts": [{ "functionResponse": { "name": name, "response": response } }],
-        });
+        let mut parts = vec![json!({ "functionResponse": { "name": name, "response": response } })];
+        if let Some(atts) = m.attachments.as_deref() {
+            parts.extend(attachment_parts(atts));
+        }
+        return json!({ "role": "user", "parts": parts });
     }
     let mut parts = vec![serde_json::json!({ "text": m.content })];
     if let Some(atts) = m.attachments.as_deref() {

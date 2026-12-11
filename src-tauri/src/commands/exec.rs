@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 
+use crate::commands::terminal;
 use crate::providers::ToolSpec;
 
 /// Cap per output stream (stdout, stderr): a command that floods the pipe is
@@ -125,7 +126,7 @@ const NONINTERACTIVE_ENV: &[(&str, &str)] = &[
 /// The tool offered to the model when command tooling is on and a workspace
 /// is open.
 pub fn tool_specs() -> Vec<ToolSpec> {
-    vec![ToolSpec {
+    let mut specs = vec![ToolSpec {
         name: "run_command".to_string(),
         description: "Run one command on the user's machine and report its \
                       output. `argv` is the command split into arguments — the \
@@ -136,7 +137,10 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                       only suggest manual steps if the command fails or is denied. \
                       The user approves every command (the card shows the exact \
                       argv and working directory), so state plainly what it does. \
-                      stdout/stderr come back with the exit code."
+                      stdout/stderr come back with the exit code. Set `background` \
+                      for a program that keeps running (a dev server, a watcher): \
+                      it runs on in the terminal and the call returns after a few \
+                      seconds with the output so far and the command's number."
             .to_string(),
         input_schema: json!({
             "type": "object",
@@ -145,11 +149,81 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "Command split into arguments, executable first"
+                },
+                "background": {
+                    "type": "boolean",
+                    "description": "Keep it running in the terminal (default false)"
                 }
             },
             "required": ["argv"]
         }),
-    }]
+    }];
+    let id_only = json!({
+        "type": "object",
+        "properties": {
+            "id": { "type": "integer", "description": "The command's number in the terminal" }
+        },
+        "required": ["id"]
+    });
+    specs.push(ToolSpec {
+        name: "command_output".to_string(),
+        description: "The latest output of a command that runs or ran in the terminal, \
+                      and whether it still runs."
+            .to_string(),
+        input_schema: id_only.clone(),
+    });
+    specs.push(ToolSpec {
+        name: "stop_command".to_string(),
+        description: "End a command that still runs in the terminal, with everything \
+                      it started."
+            .to_string(),
+        input_schema: id_only,
+    });
+    specs
+}
+
+/// The terminal tools that need no approval: they read or end what the
+/// model itself started.
+pub fn terminal_tool(name: &str, arguments: &str) -> Result<String, String> {
+    let value: Value =
+        serde_json::from_str(arguments).map_err(|e| format!("invalid arguments JSON: {e}"))?;
+    let id = value
+        .get("id")
+        .and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()))
+        .ok_or_else(|| "missing `id`".to_string())?;
+    match name {
+        "command_output" => terminal::read_for_model(id),
+        "stop_command" => {
+            if terminal::stop(id) {
+                Ok(format!("command {id} stopped"))
+            } else {
+                terminal::read_for_model(id).map(|state| format!("nothing to stop: {state}"))
+            }
+        }
+        other => Err(format!("unknown tool: {other}")),
+    }
+}
+
+/// Whether the model asked to keep the command running.
+pub fn wants_background(arguments: &str) -> bool {
+    serde_json::from_str::<Value>(arguments)
+        .ok()
+        .and_then(|v| v.get("background")?.as_bool())
+        .unwrap_or(false)
+}
+
+/// The command as the panel names it.
+fn shown_line(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| {
+            if a.is_empty() || a.contains(char::is_whitespace) {
+                format!("\"{a}\"")
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Pulls and validates the argv out of the raw tool arguments.
@@ -311,8 +385,44 @@ fn spoofs_display(c: char) -> bool {
 /// Runs the command: argv-form, cwd = workspace root, allowlisted env, no
 /// stdin, killed after COMMAND_TIMEOUT, output capped per stream. A non-zero
 /// exit is an Err whose message carries the exit code AND both output
-/// streams — the model needs the stderr to fix its command.
+/// streams — the model needs the stderr to fix its command. Not shown in the
+/// terminal panel: for the app's own checks.
 pub async fn run(argv: &[String], cwd: &Path) -> Result<String, String> {
+    run_inner(argv, cwd, false, false).await
+}
+
+/// A command of the model: shown in the terminal panel, where the user can
+/// end it. `background` returns after a few seconds and leaves it running.
+pub async fn run_shown(argv: &[String], cwd: &Path, background: bool) -> Result<String, String> {
+    run_inner(argv, cwd, true, background).await
+}
+
+/// How long a background command is watched before the call returns.
+const BACKGROUND_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+enum Ended {
+    Exit(std::io::Result<std::process::ExitStatus>),
+    Time,
+    Stop,
+}
+
+async fn stop_asked(rx: &mut Option<tokio::sync::oneshot::Receiver<()>>) {
+    match rx {
+        Some(rx) => {
+            if rx.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+        None => std::future::pending().await,
+    }
+}
+
+async fn run_inner(
+    argv: &[String],
+    cwd: &Path,
+    shown: bool,
+    background: bool,
+) -> Result<String, String> {
     if !cwd.is_dir() {
         return Err(format!(
             "working directory is not a directory: {}",
@@ -337,12 +447,28 @@ pub async fn run(argv: &[String], cwd: &Path) -> Result<String, String> {
         .spawn()
         .map_err(|e| format!("could not start `{}`: {e}", argv[0]))?;
     let mut tree = KillTree::of(&child);
+    let (term, mut stop_rx) = if shown {
+        let (handle, rx) = terminal::open(shown_line(argv), cwd.display().to_string());
+        (Some(handle), Some(rx))
+    } else {
+        (None, None)
+    };
+    let term_id = term.as_ref().map(terminal::Handle::id);
 
-    let out = Capture::of(child.stdout.take().expect("piped stdout"));
-    let err = Capture::of(child.stderr.take().expect("piped stderr"));
-    let timeout = timeout_for(argv);
-    match tokio::time::timeout(timeout, child.wait()).await {
-        Ok(status) => {
+    let out = Capture::of(child.stdout.take().expect("piped stdout"), term_id);
+    let err = Capture::of(child.stderr.take().expect("piped stderr"), term_id);
+    let timeout = if background {
+        BACKGROUND_WAIT
+    } else {
+        timeout_for(argv)
+    };
+    let ended = tokio::select! {
+        status = child.wait() => Ended::Exit(status),
+        () = tokio::time::sleep(timeout) => Ended::Time,
+        () = stop_asked(&mut stop_rx) => Ended::Stop,
+    };
+    match ended {
+        Ended::Exit(status) => {
             tree.release();
             let status = status.map_err(|e| format!("waiting for the command failed: {e}"))?;
             // The output ends with the command, unless a program it started
@@ -353,6 +479,9 @@ pub async fn run(argv: &[String], cwd: &Path) -> Result<String, String> {
             })
             .await;
             let code = status.code().unwrap_or(-1);
+            if let Some(term) = term {
+                term.finish(terminal::Status::Exited, Some(code));
+            }
             let body = format!("exit code: {code}\n{}", format_output(&out, &err));
             if status.success() {
                 Ok(body)
@@ -360,26 +489,67 @@ pub async fn run(argv: &[String], cwd: &Path) -> Result<String, String> {
                 Err(format!("command exited with code {code}\n{body}"))
             }
         }
-        Err(_) if may_stay_open(argv) => {
-            tree.release();
+        Ended::Time if background || may_stay_open(argv) => {
+            let pid = child.id().unwrap_or_default();
+            let note = match &term {
+                Some(term) => format!(
+                    "It runs on in the terminal as command {}: read its output with \
+                     command_output, end it with stop_command.",
+                    term.id()
+                ),
+                None => "It has to be closed before its files can be built again.".to_string(),
+            };
             let body = format!(
-                "`{}` is still running after {}s and stays open (pid {}). It has to be closed \
-                 before its files can be built again.\n{}",
+                "`{}` is still running after {}s and stays open (pid {pid}). {note}\n{}",
                 argv[0],
                 timeout.as_secs(),
-                child.id().unwrap_or_default(),
                 format_output(&out, &err)
             );
+            let id = term.map(terminal::Handle::detach);
             // The task keeps the child: dropping it would kill the program.
-            tokio::spawn(async move { child.wait().await });
+            tokio::spawn(async move {
+                let ended = tokio::select! {
+                    status = child.wait() => Some(status),
+                    () = stop_asked(&mut stop_rx) => None,
+                };
+                match ended {
+                    Some(status) => {
+                        tree.release();
+                        let code = status.ok().and_then(|s| s.code());
+                        if let Some(id) = id {
+                            terminal::finish(id, terminal::Status::Exited, code);
+                        }
+                    }
+                    None => {
+                        drop(tree);
+                        let _ = child.kill().await;
+                        if let Some(id) = id {
+                            terminal::finish(id, terminal::Status::Stopped, None);
+                        }
+                    }
+                }
+            });
             Ok(body)
         }
-        Err(_) => Err(format!(
-            "`{}` did not finish within {}s and was killed\n{}",
-            argv[0],
-            timeout.as_secs(),
-            format_output(&out, &err)
-        )),
+        Ended::Time => {
+            drop(tree);
+            let _ = child.kill().await;
+            Err(format!(
+                "`{}` did not finish within {}s and was killed\n{}",
+                argv[0],
+                timeout.as_secs(),
+                format_output(&out, &err)
+            ))
+        }
+        Ended::Stop => {
+            drop(tree);
+            let _ = child.kill().await;
+            Err(format!(
+                "the user stopped `{}` in the terminal\n{}",
+                argv[0],
+                format_output(&out, &err)
+            ))
+        }
     }
 }
 
@@ -502,7 +672,7 @@ struct Capture {
 }
 
 impl Capture {
-    fn of<R>(mut pipe: R) -> Self
+    fn of<R>(mut pipe: R, shown: Option<u64>) -> Self
     where
         R: AsyncReadExt + Unpin + Send + 'static,
     {
@@ -511,6 +681,9 @@ impl Capture {
         let reader = tokio::spawn(async move {
             let mut chunk = [0u8; 8192];
             while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
+                if let Some(id) = shown {
+                    terminal::push(id, &chunk[..n]);
+                }
                 let Ok(mut kept) = sink.lock() else { return };
                 kept.push(&chunk[..n]);
             }
@@ -535,7 +708,7 @@ impl Capture {
 
 /// Command output as text. Windows tools write the console's old code page
 /// where others write UTF-8, sometimes both in one stream.
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     #[cfg(windows)]
     {
         bytes
