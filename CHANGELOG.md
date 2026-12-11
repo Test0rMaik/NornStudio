@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stop ends the whole command on Windows** — the next step of a command
   chain could still start for a moment.
 
+- **Harmless shell reads skip the card — safely** — `grep`, `ls`, `cat` and
+  friends run without a card only while every argument stays inside the
+  project and no flag hands them a file to write or to read names from
+  outside (`tree -o`, `file -f`, `--file=/…`); odd spellings like `=x` fail
+  closed instead of panicking.
+
 ## [0.30.26] - 2026-12-11
 
 ### Added

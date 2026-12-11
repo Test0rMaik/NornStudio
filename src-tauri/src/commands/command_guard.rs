@@ -439,15 +439,18 @@ fn leaves(target: &str, cwd: &Path) -> bool {
     depth == 0
 }
 
+/// A word stays inside the project: no drive letter, no absolute or home
+/// path, no `..` step.
+fn stays_inside(a: &str) -> bool {
+    a.as_bytes().get(1) != Some(&b':')
+        && !a.starts_with(['/', '\\', '~'])
+        && !a.split(['/', '\\']).any(|p| p == "..")
+}
+
 /// Reads only, whatever the arguments: everything listed is spelled out.
 fn is_safe(argv: &[String], cwd: &Path) -> bool {
     // A bare name only: a path may name a program the model put there.
     let args: Vec<&str> = argv.iter().skip(1).map(String::as_str).collect();
-    let stays_inside = |a: &&str| {
-        a.as_bytes().get(1) != Some(&b':')
-            && !a.starts_with(['/', '\\', '~'])
-            && !a.split(['/', '\\']).any(|p| p == "..")
-    };
     match argv.first().map(String::as_str) {
         // Only where the folder is a repository of its own: otherwise git may
         // take the folder itself for one and run what its config says.
@@ -490,7 +493,7 @@ fn is_safe(argv: &[String], cwd: &Path) -> bool {
                                 !["--output", "--ext-diff", "--ext-cmd"]
                                     .iter()
                                     .any(|danger| danger.starts_with(name))
-                                    && stays_inside(&value)
+                                    && stays_inside(value)
                             })
                     })
             }
@@ -498,19 +501,15 @@ fn is_safe(argv: &[String], cwd: &Path) -> bool {
         },
         // Read-only tools: the file tools already read these files for free,
         // so a shell read adds no ability — its arguments stay inside the
-        // project like the git reads above.
+        // project like the git reads above, and no flag hands the tool a file
+        // to write or to read names from outside.
         Some(
             "grep" | "egrep" | "fgrep" | "ls" | "cat" | "head" | "tail" | "wc" | "file" | "stat"
             | "tree",
-        ) => argv
-            .iter()
-            .skip(1)
-            .map(String::as_str)
-            .all(|a| match a.split_once('=') {
-                Some((flag, _)) if flag.starts_with("--") => true,
-                None => stays_inside(&a),
-                Some((flag, _)) => flag[1..].chars().all(|c| c.is_ascii_alphanumeric()),
-            }),
+        ) => {
+            let program = &argv[0];
+            argv.iter().skip(1).all(|a| read_flag_ok(program, a))
+        }
         Some("dotnet") => matches!(
             args[..],
             ["--version" | "--info" | "--list-sdks" | "--list-runtimes"]
@@ -526,6 +525,54 @@ fn is_safe(argv: &[String], cwd: &Path) -> bool {
             .iter()
             .all(|a| matches!(*a, "-a" | "-l" | "-h" | "-la" | "-al" | "-lh" | "-lah")),
         Some("whoami" | "hostname") => args.is_empty(),
+        _ => false,
+    }
+}
+
+/// One argument of a read-only tool. A `--flag=value` pair may only carry a
+/// value that stays inside the project; a `-xyz` cluster may only hold
+/// letters the tool knows; everything else must be a plain word inside the
+/// project. Anything else fails closed — an empty flag name (`cat =x`) once
+/// panicked the slice here.
+fn read_flag_ok(program: &str, a: &str) -> bool {
+    match a.split_once('=') {
+        Some((flag, value)) if flag.starts_with("--") => {
+            long_flag_ok(&flag[2..]) && stays_inside(value)
+        }
+        // `-x=y` and `=y`: spellings this arm does not trust.
+        Some(_) => false,
+        // The end-of-options marker.
+        None if a == "--" => true,
+        None if a.starts_with("--") => long_flag_ok(&a[2..]),
+        None if a.starts_with('-') => {
+            let cluster = &a[1..];
+            !cluster.is_empty()
+                && cluster.chars().all(|c| {
+                    c.is_ascii_digit() || (c.is_ascii_alphabetic() && short_flag_ok(program, c))
+                })
+        }
+        None => stays_inside(a),
+    }
+}
+
+/// A bare long flag: a plain word, and never one that hands the tool a file
+/// (`tree --output`, `file --files-from`).
+fn long_flag_ok(name: &str) -> bool {
+    const HANDS_A_FILE: &[&str] = &["output", "files-from"];
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !HANDS_A_FILE.contains(&name)
+}
+
+/// The short flags a tool may take without a card. The tools that can
+/// neither write nor name a file outside the project take any letter;
+/// `file -f` reads a list of names whose entries may leave the project;
+/// `tree -o` writes its listing to a file.
+fn short_flag_ok(program: &str, c: char) -> bool {
+    match program {
+        "grep" | "egrep" | "fgrep" | "ls" | "cat" | "head" | "tail" | "wc" | "stat" => true,
+        "file" => c != 'f',
+        "tree" => c != 'o',
         _ => false,
     }
 }
@@ -1107,6 +1154,13 @@ mod tests {
             &["grep", "-n", "version", "Cargo.toml"],
             &["ls", "src/components/charts"],
             &["cat", "src/a.rs"],
+            &["ls", "-la", "src"],
+            &["head", "-20", "src/a.rs"],
+            &["tree", "-a", "src"],
+            &["grep", "--include=*.rs", "-rn", "fn", "src"],
+            // A pattern file inside the project: grep's --file reads regexes,
+            // never names, so nothing can leave the project through it.
+            &["grep", "--file=list.txt", "src"],
         ] {
             assert_eq!(verdict(words), Verdict::Safe, "{words:?}");
         }
@@ -1121,6 +1175,16 @@ mod tests {
             &["grep", "-rn", "..", "src"],
             &["ls", "/etc"],
             &["cat", "../secret"],
+            // The report of 2026-12-11: value flags read or wrote outside the
+            // project, and `=x` panicked the empty flag name.
+            &["grep", "--file=/pfad"],
+            &["file", "-f", "list.txt"],
+            &["file", "-f/pfad"],
+            &["file", "--files-from=/pfad"],
+            &["tree", "-o", "out.txt"],
+            &["tree", "--output=x"],
+            &["cat", "=x"],
+            &["cat", "-o=x"],
         ] {
             assert_ne!(verdict(words), Verdict::Safe, "{words:?}");
         }
