@@ -317,7 +317,7 @@ export default {
 	'chat.commandMode': 'Befehle',
 	'chat.commandMode.manual': 'Manuell — einzeln fragen',
 	'chat.commandMode.auto': 'Auto — sichere bestehen',
-	'chat.commandModeHint': 'Manuell fragt vor jedem Befehl. Auto lässt Befehle laufen, die die Sicherheitsprüfungen bestehen, und hält bei riskanten an. Standardmäßig manuell; aktiv umschalten.',
+	'chat.commandModeHint': 'Manuell fragt vor jedem Befehl; die Karte kann aber einzelne Befehle oder das Projektset merken. Auto lässt Befehle laufen, die die Sicherheitsprüfungen bestehen, und hält bei riskanten an. Standardmäßig manuell; aktiv umschalten.',
 	'chat.autoApprove': 'Auto-Freigabe',
 	'chat.autoApproveHint': 'Das Modell ändert in diesem Chat Dateien ohne Rückfrage. Befehle sowie Skripte, Build-Dateien und Git-Interna fragen weiter. Pro Chat; standardmäßig aus.',
 	'chat.approvalTitle': 'Das Modell möchte diesen Befehl ausführen:',

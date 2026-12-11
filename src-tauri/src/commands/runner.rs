@@ -1422,13 +1422,15 @@ async fn await_approval(
                     (true, known.then_some("remembered"))
                 }
             };
-            // Manual asks before every command; only auto runs what the guard
-            // clears. The blocked floor applies in both modes.
+            // Manual shows the card for every command; only auto runs what the
+            // guard clears without a card. The blocked floor applies in both
+            // modes. Manual keeps the verdict's grant option (for_folder /
+            // can_always): the user can still remember one command — or the
+            // project's commands — while everything else stays manual.
             if ctx.command_auto {
                 (can, pre)
             } else {
-                for_folder = false;
-                (false, None)
+                (can, None)
             }
         }
         ActionClass::Write => {
