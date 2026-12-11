@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Command approval mode** — the rights menu can ask before every command
+  (manual, the default) or let the guard's safe verdicts run and pause for
+  risky ones (auto); per conversation, opt-in.
+
 - **Chat text size** — a setting scales the chat's text in correct proportion
   (small, normal, large, extra large); it applies immediately and is
   remembered. Normal keeps the design's size.

@@ -375,6 +375,7 @@ pub async fn workflow_start(
             exec_tools: Some(false),
             exec_scope: Some(scope),
             auto_approve: false,
+            command_auto: false,
             kind: "review".into(),
             label: def.name.into(),
             report_finding: true,

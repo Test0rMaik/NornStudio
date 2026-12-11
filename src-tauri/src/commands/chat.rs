@@ -189,6 +189,7 @@ pub async fn chat_stream(
     exec_tools: Option<bool>,
     exec_scope: Option<String>,
     auto_approve: Option<bool>,
+    command_auto: Option<bool>,
     local_tools: Option<Vec<runner::LocalToolEndpoint>>,
 ) -> Result<(), String> {
     let agents = agents.inner().clone();
@@ -219,6 +220,7 @@ pub async fn chat_stream(
             exec_tools,
             exec_scope,
             auto_approve: auto_approve.unwrap_or(false),
+            command_auto: command_auto.unwrap_or(false),
             report_finding: false,
             local_tools,
         },

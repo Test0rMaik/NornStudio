@@ -1854,9 +1854,26 @@ function newChat(): void {
 									{t('chat.commandAccess')}
 								</label>
 							{/if}
-							<!-- Approval mode: per-conversation opt-in that skips the
-							     command and write approval cards. Only meaningful with
+							<!-- Command mode: per-conversation, manual by default.
+							     Manual asks before every command; auto lets the guard's
+							     safe verdicts run without a card. Only meaningful with
 							     command tools on, so it hides with them. -->
+							<div class="rules-select" title={t('chat.commandModeHint')}>
+								<label for="command-mode">{t('chat.commandMode')}</label>
+								<select
+									id="command-mode"
+									value={chat.commandAutoOn ? 'auto' : 'manual'}
+									onchange={(e) =>
+										chat.setCommandAuto(e.currentTarget.value === 'auto')
+									}
+								>
+									<option value="manual">{t('chat.commandMode.manual')}</option>
+									<option value="auto">{t('chat.commandMode.auto')}</option>
+								</select>
+							</div>
+							<!-- Approval mode: per-conversation opt-in that skips the
+							     write approval cards. Only meaningful with command
+							     tools on, so it hides with them. -->
 							<label class="rules-toggle" title={t('chat.autoApproveHint')}>
 								<input
 									type="checkbox"
@@ -3178,6 +3195,16 @@ function newChat(): void {
 		gap: 6px;
 		font-size: 12px;
 		cursor: pointer;
+	}
+	.rules-select {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+	}
+	.rules-select select {
+		font-size: 12px;
+		padding: 2px 4px;
 	}
 	.rules-warn {
 		font-size: 11px;

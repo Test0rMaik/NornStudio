@@ -258,6 +258,9 @@ struct ApprovalCtx {
     /// write_file in this conversation. Commands go by command_guard, and
     /// sensitive files ask in every mode.
     auto_approve: bool,
+    /// Per-conversation command mode: false (the default) asks before every
+    /// command; true lets the guard's verdicts run without a card.
+    command_auto: bool,
     /// Registry + task so the parked card shows up in the follow view, and
     /// the app handle to push the snapshot with.
     app: tauri::AppHandle,
@@ -295,6 +298,9 @@ pub struct TurnRequest {
     /// run_command and write_file (the chat's "auto-approve" toggle).
     /// Fail-closed: absent means ask.
     pub auto_approve: bool,
+    /// Command mode: false (the default) asks before every command; true
+    /// lets command_guard's safe verdicts run without a card.
+    pub command_auto: bool,
     /// Task family for the follow view: "chat" or "review".
     pub kind: String,
     /// Human label: the model id for chat turns, the workflow name for reviews.
@@ -331,6 +337,7 @@ pub fn start_turn(
         exec_tools,
         exec_scope,
         auto_approve,
+        command_auto,
         kind,
         label,
         report_finding,
@@ -637,6 +644,7 @@ pub fn start_turn(
                 allowed: allowed.clone(),
                 approval_ids: approval_ids.clone(),
                 auto_approve,
+                command_auto,
                 app: app_for_task.clone(),
                 agents: agents.clone(),
                 task_id: channel_for_approval.clone(),
@@ -1386,7 +1394,7 @@ async fn await_approval(
     let (can_always, preapproved) = match class {
         ActionClass::Command => {
             let broad = write_access::is_broad(cwd);
-            match command_guard::classify(&argv, cwd, broad) {
+            let (can, pre) = match command_guard::classify(&argv, cwd, broad) {
                 command_guard::Verdict::Blocked(reason) => {
                     ctx.journal.decided("blocked");
                     log::warn!("command blocked: {reason}");
@@ -1413,6 +1421,14 @@ async fn await_approval(
                         .unwrap_or(false);
                     (true, known.then_some("remembered"))
                 }
+            };
+            // Manual asks before every command; only auto runs what the guard
+            // clears. The blocked floor applies in both modes.
+            if ctx.command_auto {
+                (can, pre)
+            } else {
+                for_folder = false;
+                (false, None)
             }
         }
         ActionClass::Write => {
