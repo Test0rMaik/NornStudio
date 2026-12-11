@@ -9,6 +9,7 @@ pub mod checkpoints;
 pub mod clipboard;
 pub mod command_guard;
 pub mod context;
+pub mod conversations;
 pub mod exec;
 pub mod file_backups;
 pub mod file_tools;
