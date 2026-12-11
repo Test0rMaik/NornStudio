@@ -225,10 +225,14 @@ export interface Conversation {
 	 *  open (the command's cwd IS the workspace root). */
 	execTools?: boolean;
 	/** Per-conversation approval mode (absent = ask every time): true skips
-	 *  the approval cards for run_command and write_file in this
-	 *  conversation. Unlike the toggles above this OPTS IN to less guarding,
-	 *  so the default is the guarded one. */
+	 *  the approval card for write_file in this conversation. Unlike the
+	 *  toggles above this OPTS IN to less guarding, so the default is the
+	 *  guarded one. */
 	autoApprove?: boolean;
+	/** Per-conversation command mode (absent = manual): true lets the
+	 *  command guard's safe verdicts run without a card; manual asks before
+	 *  every command. Also opt-in. */
+	commandAuto?: boolean;
 	/** Project folder this conversation belongs to (Phase 4a); absent =
 	 *  legacy/global chat. The send path runs turns against the
 	 *  conversation's workspace, and the Projects page counts these. */
@@ -250,6 +254,7 @@ interface NewChatPrefs {
 	webTools: boolean;
 	execTools: boolean;
 	autoApprove: boolean;
+	commandAuto: boolean;
 }
 
 const PROVIDERS_KEY = 'ai-studio.providers';
@@ -578,13 +583,13 @@ function isWellFormedMessage(m: unknown): m is ChatMsg {
 /** The per-chat toggle defaults: each field must be a real boolean, anything
  *  else falls back to "on" (the documented default of every toggle). */
 function loadNewChatPrefs(): NewChatPrefs {
-	const prefs: NewChatPrefs = { autoCompact: true, webTools: true, execTools: true, autoApprove: false };
+	const prefs: NewChatPrefs = { autoCompact: true, webTools: true, execTools: true, autoApprove: false, commandAuto: false };
 	if (!browser) return prefs;
 	try {
 		const raw: unknown = JSON.parse(localStorage.getItem(NEW_CHAT_PREFS_KEY) ?? 'null');
 		if (raw && typeof raw === 'object') {
 			const r = raw as Record<string, unknown>;
-			for (const k of ['autoCompact', 'webTools', 'execTools', 'autoApprove'] as const) {
+			for (const k of ['autoCompact', 'webTools', 'execTools', 'autoApprove', 'commandAuto'] as const) {
 				if (typeof r[k] === 'boolean') prefs[k] = r[k] as boolean;
 			}
 		}
@@ -1099,7 +1104,7 @@ class ChatStore {
 	 *  conversation exists the provider picker already shows via the fallback
 	 *  chain — the toggles must not vanish there); a new conversation seeds
 	 *  from these, then the conversation's own fields take over. */
-	newChatPrefs = $state<NewChatPrefs>({ autoCompact: true, webTools: true, execTools: true, autoApprove: false });
+	newChatPrefs = $state<NewChatPrefs>({ autoCompact: true, webTools: true, execTools: true, autoApprove: false, commandAuto: false });
 
 	/** Model the next turn uses: conversation override, then the strip pick
 	 *  (only when it belongs to the active provider), then the provider's
@@ -1220,6 +1225,20 @@ class ChatStore {
 			this.persistConversations();
 		} else {
 			this.newChatPrefs = { ...this.newChatPrefs, autoApprove: on };
+			this.persistNewChatPrefs();
+		}
+	}
+
+	/** Per-conversation command mode: true lets the guard's safe verdicts run
+	 *  without a card. Opt-in — manual (ask before every command) is the
+	 *  default. */
+	setCommandAuto(on: boolean): void {
+		const conv = this.active;
+		if (conv) {
+			conv.commandAuto = on;
+			this.persistConversations();
+		} else {
+			this.newChatPrefs = { ...this.newChatPrefs, commandAuto: on };
 			this.persistNewChatPrefs();
 		}
 	}
@@ -1422,6 +1441,12 @@ class ChatStore {
 		const c = this.active;
 		return c ? c.autoApprove === true : this.newChatPrefs.autoApprove;
 	}
+	/** Command mode: absent means MANUAL (ask before every command), so this
+	 *  reads `=== true` like autoApproveOn. */
+	get commandAutoOn(): boolean {
+		const c = this.active;
+		return c ? c.commandAuto === true : this.newChatPrefs.commandAuto;
+	}
 
 	selectConversation(id: string): void {
 		this.activeId = id;
@@ -1575,6 +1600,7 @@ class ChatStore {
 			webTools: this.newChatPrefs.webTools,
 			execTools: this.newChatPrefs.execTools,
 			autoApprove: this.newChatPrefs.autoApprove,
+			commandAuto: this.newChatPrefs.commandAuto,
 			// 4a: a chat created inside a project belongs to it — the send
 			// path runs its turns against this folder, not whatever happens
 			// to be open when the chat is reopened.
@@ -2099,6 +2125,8 @@ class ChatStore {
 					// Approval mode (per-conversation opt-in): skips the write
 					// cards for this conversation.
 					conv.autoApprove === true,
+					// Command mode (per-conversation opt-in): manual by default.
+					conv.commandAuto === true,
 					conv.id,
 					// Tools page endpoints: system-section note + generate_image
 					// surface (user report 2026-12-10: the model kept asking
@@ -2739,6 +2767,7 @@ class ChatStore {
 				// runs commands and never needs skill instructions.
 				null,
 				null,
+				false,
 				false,
 				false,
 				false,

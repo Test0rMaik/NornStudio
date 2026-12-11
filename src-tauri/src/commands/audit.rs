@@ -960,6 +960,7 @@ pub async fn audit_start(
                         exec_tools: Some(false),
                         exec_scope: Some(conversation.clone().unwrap_or_else(|| channel.clone())),
                         auto_approve: false,
+                        command_auto: false,
                         kind: "review".into(),
                         label: format!("{} (audit)", def.name),
                         report_finding: true,
