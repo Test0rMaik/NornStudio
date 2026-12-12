@@ -12,9 +12,8 @@ const MAX_NAME: usize = 64;
 /// Windows device names: a folder with one of these stems refers to the
 /// device on Windows, so the name is refused everywhere, not only there.
 const RESERVED_WINDOWS: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL",
-    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
 /// A folder name that can never leave the base: one plain component — no
@@ -28,7 +27,9 @@ fn valid_folder_name(name: &str) -> Result<(), String> {
         return Err("the project name must not be empty".into());
     }
     if name.chars().count() > MAX_NAME {
-        return Err(format!("the project name must be at most {MAX_NAME} characters"));
+        return Err(format!(
+            "the project name must be at most {MAX_NAME} characters"
+        ));
     }
     if name == "." || name == ".." {
         return Err("the project name must not be a path component".into());
