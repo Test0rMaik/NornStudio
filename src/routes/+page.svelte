@@ -31,7 +31,7 @@ import { preview } from '../lib/stores/preview.svelte';
 import { terminal } from '../lib/stores/terminal.svelte';
 import PreviewPanel from '../lib/components/PreviewPanel.svelte';
 import TerminalPanel from '../lib/components/TerminalPanel.svelte';
-import ChangesPanel from '../lib/components/ChangesPanel.svelte';
+import ProjectRail from '../lib/components/ProjectRail.svelte';
 import { t } from '../lib/i18n';
 
 let info = $state<AppInfo | null>(null);
@@ -571,10 +571,11 @@ function moduleLabel(mod: { id: string; name: string }): string {
 			</div>
 		{/if}
 		{#if ui.sidebarView === 'core.projects'}
-			<!-- The changes rail belongs to the projects page: the overview of
-			     what the model wrote, beside the tree (user ask 2026-12-12). -->
+			<!-- The summary rail belongs to the projects page: the overview of
+			     what the model wrote and what steers it, beside the tree
+			     (user ask 2026-12-12). -->
 			<div class="work-side changes-side">
-				<ChangesPanel />
+				<ProjectRail />
 			</div>
 		{/if}
 		</div>
