@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **See and undo changes** — the write approval shows what would change; a
   finished answer lists its changed files with their differences and an undo.
+  The list itself lives in a changes rail on the right of the projects page,
+  grouped per project and collapsible, while the chat keeps a one-line pointer:
+  a turn with hundreds of changed files no longer pushes the answer's summary
+  out of sight.
 
 - **Project search** — the sidebar searches the text of all project files.
 
