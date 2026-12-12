@@ -171,8 +171,10 @@ fn validate_attachments(messages: &[ChatMessage], config: &ProviderConfig) -> Re
 // — absent means ask.
 // `local_tools` carries the Tools page's endpoint list for the system note
 // and the generate_image surface; absent = nothing known.
-// Thirteen parameters, but each IS one field of the IPC wire contract — grouping
-// them would change what the frontend sends.
+// `ui_language` carries the resolved interface language ('en'/'de') as the
+// fallback reply language; the runner whitelist-checks it.
+// Each parameter IS one field of the IPC wire contract — grouping them would
+// change what the frontend sends.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn chat_stream(
@@ -191,6 +193,7 @@ pub async fn chat_stream(
     auto_approve: Option<bool>,
     command_auto: Option<bool>,
     local_tools: Option<Vec<runner::LocalToolEndpoint>>,
+    ui_language: Option<String>,
 ) -> Result<(), String> {
     let agents = agents.inner().clone();
 
@@ -223,6 +226,7 @@ pub async fn chat_stream(
             command_auto: command_auto.unwrap_or(false),
             report_finding: false,
             local_tools,
+            ui_language,
         },
     )?;
     Ok(())

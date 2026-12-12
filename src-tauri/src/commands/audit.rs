@@ -965,6 +965,7 @@ pub async fn audit_start(
                         label: format!("{} (audit)", def.name),
                         report_finding: true,
                         local_tools: None,
+                        ui_language: None,
                     },
                 ) {
                     close_stage(

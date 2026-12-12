@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Chat replies and the draft-reply suggestion now follow the interface
+  language when the user's own writing does not show another one; the model
+  no longer infers it alone (a German draft reply appeared inside an English
+  app).
+
 ## [0.31.0] - 2026-12-12
 
 ### Added

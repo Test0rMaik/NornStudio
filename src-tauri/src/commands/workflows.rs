@@ -380,6 +380,7 @@ pub async fn workflow_start(
             label: def.name.into(),
             report_finding: true,
             local_tools: None,
+            ui_language: None,
         },
     )
 }
