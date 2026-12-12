@@ -26,6 +26,7 @@ import { t } from '../i18n';
 
 const REGISTERED_KEY = 'ai-studio.tools.registered';
 const LAST_SEEN_KEY = 'ai-studio.tools.lastseen';
+const LAST_SCAN_KEY = 'ai-studio.tools.lastscan';
 /** Upper bound on the registration list (mirrors the Rust scan cap). */
 const MAX_REGISTERED = 32;
 /** Upper bound on persisted last-seen stamps (oldest dropped on overflow). */
@@ -100,6 +101,19 @@ function loadRegistered(): RegisteredTool[] {
 	}
 }
 
+/** Loads the timestamp of the last scan, so the AI & Models card can tell
+ *  the truth across launches instead of "never scanned" after a restart. */
+function loadLastScan(): number | null {
+	if (!browser) return null;
+	try {
+		const raw = localStorage.getItem(LAST_SCAN_KEY);
+		const n = raw === null ? NaN : Number(raw);
+		return Number.isFinite(n) && n > 0 ? n : null;
+	} catch {
+		return null;
+	}
+}
+
 /** Loads the last-seen map (baseUrl → epoch ms), keeping only the newest
  *  MAX_LAST_SEEN entries. */
 function loadLastSeen(): Record<string, number> {
@@ -167,7 +181,7 @@ class ToolsStore {
 	lastSeen = $state<Record<string, number>>(loadLastSeen());
 	/** True while a scan runs (drives the Rescan button + activity status). */
 	scanning = $state(false);
-	lastScanAt = $state<number | null>(null);
+	lastScanAt = $state<number | null>(loadLastScan());
 	lastProbed = $state<number | null>(null);
 	/** Results of the last host scan (session-only — registering a tool is
 	 *  what makes it persistent). */
@@ -193,6 +207,7 @@ class ToolsStore {
 			const report = await scanTools(this.registered.map((r) => r.baseUrl));
 			this.tools = report.tools;
 			this.lastScanAt = report.scanned_at;
+			this.persistLastScan();
 			this.lastProbed = report.probed;
 			this.syncProviderFlavors(report.tools);
 			// Refresh the last-seen stamp for everything found (reassigned,
@@ -449,6 +464,12 @@ class ToolsStore {
 
 	private persistLastSeen(): void {
 		if (browser) localStorage.setItem(LAST_SEEN_KEY, JSON.stringify(this.lastSeen));
+	}
+
+	private persistLastScan(): void {
+		if (browser && this.lastScanAt !== null) {
+			localStorage.setItem(LAST_SCAN_KEY, String(this.lastScanAt));
+		}
 	}
 }
 

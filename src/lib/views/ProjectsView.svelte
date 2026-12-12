@@ -7,9 +7,11 @@
  * assigns a global chat.
  */
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { invoke } from '@tauri-apps/api/core';
 import { onMount, tick } from 'svelte';
 import { t } from '../i18n';
 import { chat, type Conversation } from '../stores/chat.svelte';
+import { settings } from '../stores/settings.svelte';
 import { ui } from '../stores/ui.svelte';
 import { workspaces, type Project } from '../stores/workspaces.svelte';
 import { deleteChat, ensureProject, openSession } from '../sessions';
@@ -121,14 +123,77 @@ function stateOf(list: Conversation[]): 'running' | 'waiting' | null {
 	return streams.length > 0 ? 'running' : null;
 }
 
-/** Any folder becomes a project; the dialog can make a new one. */
+/** Focuses the name field as the dialog opens (the autofocus attribute is
+ *  an a11y warning; an action does the same without it). */
+function focusName(node: HTMLInputElement): void {
+	node.focus();
+}
+
+/** Name prompt for a project created inside the work base (0.33.0). */
+let namePrompt = $state(false);
+let projectName = $state('');
+let createError = $state('');
+let creating = $state(false);
+
+/** Any folder becomes a project. With a work base set the fast path is a
+ *  name: the folder is created inside the base; the folder dialog stays the
+ *  way to add an existing folder from anywhere. */
 async function newProject(): Promise<void> {
+	if (settings.workBase !== '') {
+		projectName = '';
+		createError = '';
+		namePrompt = true;
+		return;
+	}
+	await pickFolder();
+}
+
+/** Opens the folder dialog and registers whatever it picks. */
+async function pickFolder(): Promise<void> {
 	const folder = await openDialog({ directory: true, title: t('sessions.newProject') });
 	if (typeof folder !== 'string') return;
+	namePrompt = false;
+	await registerAndOpen(folder);
+}
+
+/** Registers the folder and opens it; false when the registration was
+ *  declined (the unsaved-editor confirm) — nothing switched, nothing
+ *  registered. */
+async function registerAndOpen(folder: string): Promise<boolean> {
 	// Opening registers it; one that is a project already just opens.
-	if (!(await ensureProject(folder))) return;
+	if (!(await ensureProject(folder))) return false;
 	setCollapsed(folder, false);
 	ui.mainView = 'core.chat';
+	return true;
+}
+
+/** Creates <workBase>/<name> — Rust validates the name and refuses to
+ *  clobber — then registers the folder like any other. The dialog stays
+ *  open while the create runs (a cancel mid-flight must not pretend the
+ *  create never happened) and closes only once the outcome is known. */
+async function createFromBase(): Promise<void> {
+	const name = projectName.trim();
+	if (name === '' || creating) return;
+	creating = true;
+	createError = '';
+	try {
+		const path = await invoke<string>('project_create', {
+			base: settings.workBase,
+			name
+		});
+		const opened = await registerAndOpen(path);
+		namePrompt = false;
+		if (!opened) {
+			// Declined registration (unsaved-editor confirm): the folder
+			// exists but is no project yet — say so, never leave it a
+			// silent orphan in the base.
+			ui.setStatus(t('sessions.createdNotOpened').replace('{path}', path));
+		}
+	} catch (err) {
+		createError = String(err);
+	} finally {
+		creating = false;
+	}
 }
 
 async function addSession(path: string): Promise<void> {
@@ -374,6 +439,59 @@ function commitRename(): void {
 	</div>
 {/if}
 
+{#if namePrompt}
+	<div
+		class="backdrop"
+		role="dialog"
+		aria-modal="true"
+		aria-label={t('sessions.newProject')}
+		onclick={(e) => {
+			if (e.target === e.currentTarget && !creating) namePrompt = false;
+		}}
+		onkeydown={(e) => {
+			if (e.key === 'Escape' && !creating) namePrompt = false;
+		}}
+		tabindex="-1"
+	>
+		<form
+			class="name-dialog"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void createFromBase();
+			}}
+		>
+			<h2>{t('sessions.newProject')}</h2>
+			<p class="where">{t('sessions.newProjectIn').replace('{path}', settings.workBase)}</p>
+			<input
+				type="text"
+				spellcheck="false"
+				use:focusName
+				maxlength={64}
+				placeholder={t('sessions.projectName')}
+				bind:value={projectName}
+			/>
+			{#if createError}
+				<p class="bad">{createError}</p>
+			{/if}
+			<div class="dialog-actions">
+				<button type="button" class="link" onclick={() => void pickFolder()}>
+					{t('sessions.chooseExisting')}
+				</button>
+				<span class="grow"></span>
+				<button type="button" disabled={creating} onclick={() => (namePrompt = false)}>
+					{t('chat.cancel')}
+				</button>
+				<button
+					type="submit"
+					class="primary"
+					disabled={creating || projectName.trim() === ''}>
+					{t('sessions.create')}
+				</button>
+			</div>
+		</form>
+	</div>
+{/if}
+
 <style>
 	.projects-tree {
 		height: 100%;
@@ -573,5 +691,53 @@ function commitRename(): void {
 	}
 	.menu .delete {
 		color: var(--fg-error);
+	}
+	.backdrop {
+		position: fixed;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.45);
+		display: grid;
+		place-items: center;
+		z-index: 40;
+	}
+	.name-dialog {
+		width: min(420px, 92vw);
+		background: var(--bg-panel);
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		padding: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.name-dialog h2 {
+		margin: 0;
+		font-size: 15px;
+	}
+	.name-dialog .where {
+		margin: 0;
+		font-size: 12px;
+		color: var(--fg-muted);
+		overflow-wrap: anywhere;
+	}
+	.name-dialog .bad {
+		margin: 0;
+		font-size: 12px;
+		color: var(--fg-error);
+	}
+	.dialog-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.dialog-actions .grow {
+		flex: 1;
+	}
+	.dialog-actions .link {
+		padding: 0;
+		border: none;
+		background: none;
+		font-size: 12px;
+		color: var(--accent);
 	}
 </style>

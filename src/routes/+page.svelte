@@ -32,6 +32,7 @@ import { terminal } from '../lib/stores/terminal.svelte';
 import PreviewPanel from '../lib/components/PreviewPanel.svelte';
 import TerminalPanel from '../lib/components/TerminalPanel.svelte';
 import ProjectRail from '../lib/components/ProjectRail.svelte';
+import { moduleName } from '../lib/components/settings/settingsSections';
 import { t } from '../lib/i18n';
 
 let info = $state<AppInfo | null>(null);
@@ -264,12 +265,8 @@ $effect(() => {
 	if (viewRestored) localStorage.setItem(VIEW_KEY, JSON.stringify(view));
 });
 
-/** A module's name in the user's language. */
-function moduleLabel(mod: { id: string; name: string }): string {
-	const key = `module.${mod.id}`;
-	const label = t(key);
-	return label === key ? mod.name : label;
-}
+// Module names come from the shared helper (settingsSections) so the
+// activity bar and the settings pages can never disagree on a name.
 </script>
 
 <svelte:window onkeydowncapture={onShortcut} />
@@ -284,8 +281,8 @@ function moduleLabel(mod: { id: string; name: string }): string {
 		{#each sidebars as mod (mod.id)}
 			<button
 				class:active={ui.sidebarView === mod.id}
-				data-tip={moduleLabel(mod)}
-				aria-label={moduleLabel(mod)}
+				data-tip={moduleName(mod)}
+				aria-label={moduleName(mod)}
 				onclick={() => toggleSidebar(mod.id)}
 			>
 				<svg
@@ -330,8 +327,8 @@ function moduleLabel(mod: { id: string; name: string }): string {
 		{#if rulesModule && isActive(rulesModule)}
 			<button
 				class:active={ui.mainView === 'core.rules'}
-				data-tip={moduleLabel(rulesModule)}
-				aria-label={moduleLabel(rulesModule)}
+				data-tip={moduleName(rulesModule)}
+				aria-label={moduleName(rulesModule)}
 				onclick={() => toggleMain('core.rules')}
 			>
 				<svg
@@ -352,8 +349,8 @@ function moduleLabel(mod: { id: string; name: string }): string {
 		{#if agentsModule && isActive(agentsModule)}
 			<button
 				class:active={ui.mainView === 'core.agents'}
-				data-tip={moduleLabel(agentsModule)}
-				aria-label={moduleLabel(agentsModule)}
+				data-tip={moduleName(agentsModule)}
+				aria-label={moduleName(agentsModule)}
 				onclick={() => toggleMain('core.agents')}
 			>
 				<svg
@@ -374,8 +371,8 @@ function moduleLabel(mod: { id: string; name: string }): string {
 		{#if journalModule && isActive(journalModule)}
 			<button
 				class:active={ui.mainView === 'core.journal'}
-				data-tip={moduleLabel(journalModule)}
-				aria-label={moduleLabel(journalModule)}
+				data-tip={moduleName(journalModule)}
+				aria-label={moduleName(journalModule)}
 				onclick={() => toggleMain('core.journal')}
 			>
 				<svg
@@ -396,8 +393,8 @@ function moduleLabel(mod: { id: string; name: string }): string {
 		{#if toolsModule && isActive(toolsModule)}
 			<button
 				class:active={ui.mainView === 'core.tools'}
-				data-tip={moduleLabel(toolsModule)}
-				aria-label={moduleLabel(toolsModule)}
+				data-tip={moduleName(toolsModule)}
+				aria-label={moduleName(toolsModule)}
 				onclick={() => toggleMain('core.tools')}
 			>
 				<svg
@@ -418,8 +415,8 @@ function moduleLabel(mod: { id: string; name: string }): string {
 		{#if skillsModule && isActive(skillsModule)}
 			<button
 				class:active={ui.mainView === 'core.skills'}
-				data-tip={moduleLabel(skillsModule)}
-				aria-label={moduleLabel(skillsModule)}
+				data-tip={moduleName(skillsModule)}
+				aria-label={moduleName(skillsModule)}
 				onclick={() => toggleMain('core.skills')}
 			>
 				<svg
@@ -440,8 +437,8 @@ function moduleLabel(mod: { id: string; name: string }): string {
 		{#if gitModule && isActive(gitModule)}
 			<button
 				class:active={ui.mainView === 'core.git'}
-				data-tip={moduleLabel(gitModule)}
-				aria-label={moduleLabel(gitModule)}
+				data-tip={moduleName(gitModule)}
+				aria-label={moduleName(gitModule)}
 				onclick={() => toggleMain('core.git')}
 			>
 				<svg

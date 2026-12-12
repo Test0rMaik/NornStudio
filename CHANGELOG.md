@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-12
+
+### Added
+
+- **Fixed work base** — Settings → Workspace holds a once-set projects
+  folder (e.g. `D:\Projects`); "New Project" then asks for a name and
+  creates the project folder inside the base automatically. The new
+  `project_create` command validates the name, refuses to clobber an
+  existing folder, and verifies the result landed inside the base.
+  Existing folders from anywhere can still be added through the folder
+  dialog.
+
+## [0.32.0] - 2026-12-12
+
+### Added
+
+- **Settings rework** — the settings page becomes a sectioned workspace:
+  General, AI & Models, Tools & Permissions, Integrations, Workspace,
+  Agents & Rules, Modules and About behind their own sidebar, with a
+  settings search and one "All changes saved" indicator.
+- **Module settings where they belong** — the local-server scan options
+  render under AI & Models and the GitHub server URL under Integrations
+  (the module manifest declares the section); the Modules page is grouped
+  on/off switches (Core, Workspace, Agents, Integrations) and the version
+  numbers moved to About.
+- **MCP autosave** — server config saves debounced with no global save
+  button; secrets keep an explicit per-row save because they cannot be read
+  back. The section starts with an empty state and "Add server".
+- **Live status** — GitHub shows a Connected badge, the local-server card a
+  "Scan now" button with the last scan's result, and command tools an
+  "Asks every time" badge.
+
+### Changed
+
+- Settings controls are switches everywhere; checkboxes and true/false
+  dropdowns are gone.
+
 ## [0.31.1] - 2026-12-12
 
 ### Fixed

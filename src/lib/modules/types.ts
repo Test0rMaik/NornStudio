@@ -16,6 +16,15 @@ export type ModuleSurface =
 	/** Full main-area view (settings, chat, welcome). */
 	| 'main';
 
+/** The Modules-page grouping: which area of the feature set a module
+ *  belongs to. Absent means 'core' (third-party manifests never break). */
+export type ModuleGroup = 'core' | 'workspace' | 'agents' | 'integrations';
+
+/** The settings section a schema-driven setting renders in (the scan
+ *  options under AI & Models, the GitHub server URL under Integrations).
+ *  Absent means the setting stays on the module's Modules card. */
+export type ModuleSettingSection = 'ai' | 'integrations';
+
 /** A single configurable setting declared by a module's schema. */
 export interface ModuleSettingSchema {
 	key: string;
@@ -26,6 +35,8 @@ export interface ModuleSettingSchema {
 	default: string | boolean | number;
 	/** Optional explanation shown under the control. */
 	description?: string;
+	/** Settings section the row renders in; see {@link ModuleSettingSection}. */
+	section?: ModuleSettingSection;
 }
 
 /** Everything the registry needs to know about a module — no code required. */
@@ -42,6 +53,8 @@ export interface ModuleManifest {
 	icon: string;
 	/** Active by default on first run; user can override in Settings → Modules. */
 	defaultActive: boolean;
+	/** Modules-page grouping; absent means 'core'. */
+	group?: ModuleGroup;
 	/** Config form fields, rendered automatically by the Modules menu. */
 	settingsSchema: ModuleSettingSchema[];
 	/**

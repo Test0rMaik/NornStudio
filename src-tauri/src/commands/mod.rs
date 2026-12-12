@@ -24,6 +24,7 @@ pub mod lifecycle;
 pub mod mcp;
 pub mod memory;
 pub mod preview;
+pub mod projects;
 pub mod rules;
 pub mod runner;
 pub mod scm;

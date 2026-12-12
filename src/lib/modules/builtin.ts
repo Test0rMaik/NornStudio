@@ -21,6 +21,7 @@ export const ICON_SETTINGS = `<path d="M10.34 5.82L10.47 2.83L13.53 2.83L13.66 5
 
 registerModule({
 	id: 'core.explorer',
+	group: 'core',
 	name: 'Explorer',
 	version: '0.1.0',
 	description: 'Workspace file tree with lazy loading; opens files in the editor.',
@@ -36,6 +37,7 @@ export const ICON_SEARCH = `<circle cx="10.6" cy="10.6" r="6.6" fill="#6c93ff" f
 
 registerModule({
 	id: 'core.search',
+	group: 'core',
 	name: 'Search',
 	version: '0.1.0',
 	description: 'Searches the text of all files in the project.',
@@ -48,6 +50,7 @@ registerModule({
 
 registerModule({
 	id: 'core.chat',
+	group: 'core',
 	name: 'Chat',
 	version: '0.1.0',
 	description: 'Multi-provider AI chat with streaming, key vault and slot governor.',
@@ -70,6 +73,7 @@ export const ICON_SESSIONS = `<path d="M3.5 4h7v4.4h-7Z" fill="#6c93ff" fill-opa
 
 registerModule({
 	id: 'core.sessions',
+	group: 'workspace',
 	name: 'Sessions',
 	version: '0.1.0',
 	description: 'Session tree: every project with its named chat sessions.',
@@ -82,6 +86,7 @@ registerModule({
 
 registerModule({
 	id: 'core.projects',
+	group: 'workspace',
 	name: 'Projects',
 	version: '0.1.0',
 	description:
@@ -99,6 +104,7 @@ export const ICON_RULES = `<path d="M6 3.5h9.5L19 7v13.5H6Z" fill="#6c93ff" fill
 
 registerModule({
 	id: 'core.rules',
+	group: 'agents',
 	name: 'Rules',
 	version: '0.1.0',
 	description:
@@ -112,6 +118,7 @@ registerModule({
 
 registerModule({
 	id: 'core.editor',
+	group: 'core',
 	name: 'Editor',
 	version: '0.1.0',
 	description: 'CodeMirror 6 editor with syntax highlighting and atomic save.',
@@ -124,6 +131,7 @@ registerModule({
 
 registerModule({
 	id: 'core.imageviewer',
+	group: 'core',
 	name: 'Image Viewer',
 	version: '0.1.0',
 	description: 'Built-in image viewer with zoom — opens images from the Explorer in-app.',
@@ -136,6 +144,7 @@ registerModule({
 
 registerModule({
 	id: 'core.settings',
+	group: 'core',
 	name: 'Settings',
 	version: '0.1.0',
 	description: 'Theme, language, and module management.',
@@ -148,6 +157,7 @@ registerModule({
 
 registerModule({
 	id: 'core.tools',
+	group: 'integrations',
 	name: 'Local AI Tools',
 	version: '0.1.0',
 	description:
@@ -158,6 +168,7 @@ registerModule({
 	settingsSchema: [
 		{
 			key: 'scanOnOpen',
+			section: 'ai',
 			label: 'Scan when opened',
 			type: 'boolean',
 			default: true,
@@ -166,6 +177,7 @@ registerModule({
 		},
 		{
 			key: 'autoRescan',
+			section: 'ai',
 			label: 'Auto-rescan while open',
 			type: 'boolean',
 			default: false,
@@ -177,6 +189,7 @@ registerModule({
 
 registerModule({
 	id: 'core.skills',
+	group: 'agents',
 	name: 'Skills',
 	version: '0.1.0',
 	description:
@@ -194,6 +207,7 @@ export const ICON_AGENTS = `<circle cx="5.5" cy="12" r="2.8" fill="#6c93ff" fill
 
 registerModule({
 	id: 'core.agents',
+	group: 'agents',
 	name: 'Agents',
 	version: '0.1.0',
 	description:
@@ -210,6 +224,7 @@ export const ICON_JOURNAL = `<path d="M5 3.4h14v17.2H5Z" fill="#6c93ff" fill-opa
 
 registerModule({
 	id: 'core.journal',
+	group: 'agents',
 	name: 'Journal',
 	version: '0.1.0',
 	description: 'Every command, file and web access of the model, with who allowed it.',
@@ -225,6 +240,7 @@ export const ICON_GITHUB = `<circle cx="12" cy="12" r="2.7" fill="#6c93ff" fill-
 
 registerModule({
 	id: 'core.github',
+	group: 'integrations',
 	name: 'GitHub',
 	version: '0.1.0',
 	description:
@@ -235,6 +251,7 @@ registerModule({
 	settingsSchema: [
 		{
 			key: 'baseUrl',
+			section: 'integrations',
 			label: 'API base URL',
 			type: 'string',
 			default: 'https://github.com',
@@ -251,6 +268,7 @@ export const ICON_SOURCE_CONTROL = `<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 
 
 registerModule({
 	id: 'core.scm',
+	group: 'workspace',
 	name: 'Source Control',
 	version: '0.1.0',
 	description:
@@ -268,6 +286,7 @@ export const ICON_GIT = `<circle cx="6.5" cy="5" r="2.1" fill="#6c93ff" fill-opa
 
 registerModule({
 	id: 'core.git',
+	group: 'workspace',
 	name: 'Repository',
 	version: '0.2.0',
 	description:

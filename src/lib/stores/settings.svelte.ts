@@ -38,6 +38,9 @@ interface PersistedSettings {
 	commandTools: boolean;
 	/** Size of the chat's text; 'normal' keeps the design's 15px body. */
 	chatTextSize: ChatTextSize;
+	/** The fixed work base (0.33.0): new projects are created as
+	 *  `<workBase>/<name>`. '' = not set; absolute paths only. */
+	workBase: string;
 	/** module id -> active */
 	modules: Record<string, boolean>;
 	/** module id -> { setting key -> value } */
@@ -59,9 +62,18 @@ function fallbackSettings(): PersistedSettings {
 		notifications: true,
 		commandTools: true,
 		chatTextSize: 'normal',
+		workBase: '',
 		modules: {},
 		moduleConfig: {}
 	};
+}
+
+/** Unix absolute, a Windows drive path (D:\…) or a UNC path (\\server\…).
+ *  Relative strings are never a work base — the picker only produces these. */
+function isAbsolutePath(v: string): boolean {
+	return (
+		v.startsWith('/') || /^[A-Za-z]:[/\\]/.test(v) || v.startsWith('\\\\')
+	);
 }
 
 // C9: validate every field on its own — one corrupt field (a hand-edited
@@ -115,6 +127,10 @@ function load(): PersistedSettings {
 			commandTools:
 				typeof p.commandTools === 'boolean' ? p.commandTools : fallback.commandTools,
 			chatTextSize: isChatTextSize(p.chatTextSize) ? p.chatTextSize : fallback.chatTextSize,
+			workBase:
+				typeof p.workBase === 'string' && (p.workBase === '' || isAbsolutePath(p.workBase))
+					? p.workBase
+					: fallback.workBase,
 			modules: isFlagMap(p.modules) ? p.modules : fallback.modules,
 			moduleConfig: isConfigMap(p.moduleConfig) ? p.moduleConfig : fallback.moduleConfig
 		};
@@ -145,6 +161,12 @@ class SettingsStore {
 	webTools = $state<PersistedSettings['webTools']>(persisted.webTools);
 	commandTools = $state<PersistedSettings['commandTools']>(persisted.commandTools);
 	chatTextSize = $state<PersistedSettings['chatTextSize']>(persisted.chatTextSize);
+	workBase = $state<string>(persisted.workBase);
+	/** Save indicator for the settings header: 'saving' while a debounced
+	 *  write is queued, 'saved' once it has landed, 'failed' when the write
+	 *  was refused (quota). Plain state flips in the existing setters —
+	 *  never an effect, so nothing can re-trigger. */
+	saveState = $state<'saved' | 'saving' | 'failed'>('saved');
 	modules = $state<Record<string, boolean>>(persisted.modules);
 	moduleConfig = $state<Record<string, Record<string, string | boolean | number>>>(
 		persisted.moduleConfig
@@ -160,6 +182,13 @@ class SettingsStore {
 	private mediaQuery: MediaQueryList | null = null;
 	/** Pending debounced write (P3); null when nothing is queued. */
 	private persistTimer: ReturnType<typeof setTimeout> | null = null;
+	/** External (MCP) config writes queued or running; the header indicator
+	 *  must not claim 'saved' while one of them is outstanding. */
+	private externalWrites = 0;
+	/** The last localStorage write failed (quota): a later external write
+	 *  landing must not mask that — the indicator stays 'failed' until a
+	 *  settings write actually succeeds again. */
+	private persistFailed = false;
 
 	/** Reads persisted state and subscribes to system theme changes. */
 	init(): void {
@@ -191,10 +220,30 @@ class SettingsStore {
 	private persist(): void {
 		if (!browser) return;
 		if (this.persistTimer) clearTimeout(this.persistTimer);
+		this.saveState = 'saving';
 		this.persistTimer = setTimeout(() => {
 			this.persistTimer = null;
 			this.writePersist();
 		}, PERSIST_DEBOUNCE_MS);
+	}
+
+	/** The MCP pane registers a pending config write so the header indicator
+	 *  never claims 'saved' while it is queued or running. */
+	beginExternalWrite(): void {
+		this.externalWrites++;
+		this.saveState = 'saving';
+	}
+
+	/** Ends one external write; the indicator falls back to 'saved' only
+	 *  when nothing else (store timer or another external write) is pending. */
+	endExternalWrite(ok: boolean): void {
+		this.externalWrites = Math.max(0, this.externalWrites - 1);
+		if (!ok || this.persistFailed) {
+			this.saveState = 'failed';
+			return;
+		}
+		this.saveState =
+			this.persistTimer !== null || this.externalWrites > 0 ? 'saving' : 'saved';
 	}
 
 	/** Writes any queued settings change out right now (pagehide flush). */
@@ -215,16 +264,22 @@ class SettingsStore {
 			notifications: this.notifications,
 			commandTools: this.commandTools,
 			chatTextSize: this.chatTextSize,
+			workBase: this.workBase,
 			modules: this.modules,
 			moduleConfig: this.moduleConfig
 		};
 		try {
 			localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+			this.persistFailed = false;
+			// An MCP write still queued keeps the indicator at 'saving'.
+			this.saveState = this.externalWrites > 0 ? 'saving' : 'saved';
 		} catch (err) {
 			// C14: a full quota must not throw into the caller's click handler;
-			// settings stay in memory for this session and the failure is
-			// visible in the dev log.
+			// settings stay in memory for this session, the header shows the
+			// failure instead of claiming success, and the dev log keeps it.
 			console.warn('[settings] could not persist (quota?):', err);
+			this.persistFailed = true;
+			this.saveState = 'failed';
 		}
 	}
 
@@ -260,6 +315,14 @@ class SettingsStore {
 	setChatTextSize(size: ChatTextSize): void {
 		this.chatTextSize = size;
 		this.recompute();
+		this.persist();
+	}
+
+	/** The fixed work base for new projects; '' clears it. Relative paths
+	 *  are refused — they would make every later creation fail. */
+	setWorkBase(path: string): void {
+		if (path !== '' && !isAbsolutePath(path)) return;
+		this.workBase = path;
 		this.persist();
 	}
 

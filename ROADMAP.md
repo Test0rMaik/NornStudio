@@ -9,7 +9,8 @@
 generation) and the 0.31.0 work-surface batch (targeted file edits, change
 review with the project summary rail, terminal and web preview panels, MCP
 servers, the project session tree, programs started from chat) shipped
-through 0.31.0 (2026-12-12). What is left of the plan lives in the
+through 0.31.0 (2026-12-12); the 0.32.0 settings rework and the 0.33.0
+fixed work base follow on develop. What is left of the plan lives in the
 Long-Term Vision below.
 
 ---
@@ -836,6 +837,34 @@ Shipped after Phase 5 in two batches: the 0.30.x agent-UX batch and the
       in the workspace, changes stay journaled and undoable; files that can
       run code or steer the project ask outside auto mode and say why; the
       agent's own working files never ask
+
+## Phase 7 — Settings rework (0.32.0)
+
+- [x] Sectioned settings page — General, AI & Models, Tools & Permissions,
+      Integrations, Workspace, Agents & Rules, Modules, About — behind an
+      internal nav, with a settings search and one autosave indicator.
+- [x] Module settings render in the section their manifest declares
+      (`settingsSchema[].section`); the Modules page is grouped on/off
+      switches (Core / Workspace / Agents / Integrations), versions on
+      About.
+- [x] MCP autosave: debounced config write, per-row secrets save (secrets
+      cannot be read back), empty state with "Add server".
+- [x] Switch controls everywhere; live status (GitHub Connected badge,
+      Scan now, "Asks every time" badge).
+
+Next (0.33.0 candidate, planned with the user 2026-12-12): **fixed work
+base** — a once-set folder (e.g. `D:\Projects`) stored as a setting; "New
+Project" asks for a name and creates the folder under the base
+automatically, existing folders elsewhere can still be added by hand.
+
+## Phase 8 — Fixed work base (0.33.0)
+
+- [x] Work base setting (`workBase` in the settings store, absolute paths
+      only) with a set/change/reset row in Settings → Workspace.
+- [x] "New Project" with a work base set asks for a name and creates
+      `<workBase>/<name>` via the `project_create` command (name
+      validation, no clobbering, verified under the base); the folder
+      dialog stays the path for existing folders from anywhere.
 
 ## Long-Term Vision (post-MVP)
 
