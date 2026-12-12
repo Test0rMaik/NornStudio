@@ -16,7 +16,7 @@
 
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
@@ -448,6 +448,18 @@ async fn run_inner(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(not(windows))]
+    // The child leads its own process group: ending the group (stop, timeout,
+    // app exit) ends everything it started, not just the direct child.
+    // SAFETY: setsid is async-signal-safe; nothing else runs before exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let mut child = command
         .spawn()
         .map_err(|e| format!("could not start `{}`: {e}", argv[0]))?;
@@ -512,6 +524,9 @@ async fn run_inner(
             );
             let id = term.map(terminal::Handle::detach);
             // The task keeps the child: dropping it would kill the program.
+            // The registry lets the app's exit end it too (Unix).
+            #[cfg(not(windows))]
+            live_register(pid);
             tokio::spawn(async move {
                 let ended = tokio::select! {
                     status = child.wait() => Some(status),
@@ -533,6 +548,8 @@ async fn run_inner(
                         }
                     }
                 }
+                #[cfg(not(windows))]
+                live_done(pid);
             });
             Ok(body)
         }
@@ -566,24 +583,79 @@ const PIPE_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Ends a command with everything it started, unless released: killing `cmd`
-/// alone leaves the build it runs behind. Elsewhere kill_on_drop ends the
-/// command itself.
+/// alone leaves the build it runs behind.
 struct KillTree {
     /// The job object that holds the command, as an integer so the turn's
     /// future stays `Send`.
     #[cfg(windows)]
     job: Option<isize>,
+    /// The child's pid elsewhere: it leads its own process group (setsid),
+    /// so the group kill ends everything it started.
+    #[cfg(not(windows))]
+    pid: Option<u32>,
+}
+
+/// Ends a command's whole process group. Pid 0 would address the CALLER's
+/// group, so it is never signalled.
+#[cfg(not(windows))]
+fn end_group(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    // SAFETY: the group belongs to this command and dies with it.
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGKILL);
+    }
 }
 
 #[cfg(not(windows))]
 impl KillTree {
-    fn of(_child: &tokio::process::Child) -> Self {
-        Self {}
+    fn of(child: &tokio::process::Child) -> Self {
+        Self { pid: child.id() }
     }
 
-    fn release(&mut self) {}
+    fn release(&mut self) {
+        self.pid = None;
+    }
 
-    fn end(self) {}
+    fn end(self) {
+        if let Some(pid) = self.pid {
+            end_group(pid);
+        }
+    }
+}
+
+/// Live background programs, so the app's exit ends them: a dev server left
+/// running holds its port past the app. Windows needs no registry — its job
+/// carries KILL_ON_JOB_CLOSE, which the OS honours on quit AND on crash.
+#[cfg(not(windows))]
+static LIVE: LazyLock<Mutex<Vec<u32>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+#[cfg(not(windows))]
+fn live_register(pid: u32) {
+    if pid != 0
+        && let Ok(mut live) = LIVE.lock()
+    {
+        live.push(pid);
+    }
+}
+
+#[cfg(not(windows))]
+fn live_done(pid: u32) {
+    if let Ok(mut live) = LIVE.lock() {
+        live.retain(|p| *p != pid);
+    }
+}
+
+/// Ends every live background program; the window's exit hook calls this.
+#[cfg(not(windows))]
+pub fn shutdown_live() {
+    let Ok(live) = LIVE.lock() else {
+        return;
+    };
+    for pid in live.iter() {
+        end_group(*pid);
+    }
 }
 
 #[cfg(windows)]
@@ -596,6 +668,47 @@ unsafe extern "system" {
 }
 
 #[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetInformationJobObject(
+        job: isize,
+        job_object_information_class: u32,
+        job_object_info: *const u8,
+        job_object_info_length: u32,
+    ) -> i32;
+}
+
+/// KILL_ON_JOB_CLOSE: the OS ends the tree when the last handle closes —
+/// which is what a quit OR a crash does — not only when Norn ends it on
+/// purpose. Without it a background program holds its port past the app.
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct BasicLimitInformation {
+    per_process_user_time: i64,
+    per_job_user_time: i64,
+    limit_flags: u32,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct ExtendedLimitInformation {
+    basic_limit_information: BasicLimitInformation,
+    io_info: usize,
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
+}
+
+#[cfg(windows)]
 impl KillTree {
     /// A job ends all its processes at once. Ending them one by one would let
     /// a shell go on to the next step of its line.
@@ -605,6 +718,20 @@ impl KillTree {
         if job == 0 {
             log::warn!("no job object: a stop may leave programs behind");
             return Self { job: None };
+        }
+        let mut info = ExtendedLimitInformation::default();
+        info.basic_limit_information.limit_flags = 0x2000; // KILL_ON_JOB_CLOSE
+        // SAFETY: the struct matches the documented layout; the handle is ours.
+        if unsafe {
+            SetInformationJobObject(
+                job,
+                9, // JobObjectExtendedLimitInformation
+                std::ptr::addr_of!(info) as *const u8,
+                std::mem::size_of::<ExtendedLimitInformation>() as u32,
+            )
+        } == 0
+        {
+            log::warn!("the job will not kill on close: a crash may leave programs behind");
         }
         let tree = Self { job: Some(job) };
         if let Some(process) = child.raw_handle() {

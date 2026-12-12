@@ -5,8 +5,8 @@
 //! screenshot.
 //!
 //! Safety:
-//! - its own empty profile in a temp folder, deleted on close: none of the
-//!   user's logins, cookies or saved passwords;
+//! - its own empty profile under the app's config folder, deleted on close:
+//!   none of the user's logins, cookies or saved passwords;
 //! - the model moves freely on local pages (localhost, loopback, files of the
 //!   open project). Another site asks the user first; a page that leads the
 //!   model's browser elsewhere is stopped at the request;
@@ -24,7 +24,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager as _};
 
 /// Where the preview reports to: the window, or nothing in a test.
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -60,13 +60,36 @@ const PHONE: Viewport = Viewport {
 const PHONE_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 \
                            (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
-/// Pop-ups and new tabs open in the preview's one tab.
+/// Pop-ups and new tabs open in the preview's one tab. Every way a page can
+/// ask for another tab goes through here — window.open, link and button
+/// targets, form targets, formtarget and <base target> — so nothing reaches
+/// a site the user has not allowed.
 const SAME_TAB: &str = r#"(() => {
   window.open = function (u) { if (u) location.href = new URL(u, location.href).href; return null; };
   document.addEventListener('click', (e) => {
-    const a = e.target && e.target.closest ? e.target.closest('a[target]') : null;
+    const el = e.target && e.target.closest ? e.target : null;
+    if (!el) return;
+    const a = el.closest('a[target], button[target]');
     if (a) a.target = '_self';
+    const ft = el.closest('[formtarget]');
+    if (ft) ft.removeAttribute('formtarget');
   }, true);
+  document.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (f && f.target && f.target !== '_self') f.target = '_self';
+  }, true);
+  const nativeSubmit = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function () {
+    this.target = '_self';
+    return nativeSubmit.apply(this, arguments);
+  };
+  // <base target="_blank"> would retarget every link and form on the page.
+  const fixBase = () => {
+    const b = document.querySelector('base[target]');
+    if (b && b.target !== '_self') b.target = '_self';
+  };
+  fixBase();
+  new MutationObserver(fixBase).observe(document, { childList: true, subtree: true });
 })();"#;
 
 /// The page as text, with numbers for what can be used.
@@ -497,6 +520,11 @@ impl Session {
                 "blocked: the page led to {url}. Open it with preview_open, so that the user \
                  can allow the site."
             ));
+            // The load will never complete: do not leave the panel waiting
+            // for a page that is not coming.
+            self.inner().loading = false;
+            self.loaded.notify_waiters();
+            self.emit_state();
             self.conn.send(
                 "Fetch.failRequest",
                 json!({ "requestId": id, "errorReason": "BlockedByClient" }),
@@ -738,8 +766,25 @@ pub(crate) mod win {
     }
 }
 
+/// The folder the preview's browser profile lives in: under the app's config
+/// dir, not in /tmp — the path belongs to Norn Studio's browser alone, and a
+/// system temp cleaner cannot pull it away mid-session. (A confined Snap
+/// browser keeps its own copy in its private storage, which Norn Studio
+/// cannot reach.)
+fn profile_base(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("no folder for the preview: {e}"))?
+        .join("preview"))
+}
+
 /// The running preview, started when needed.
-async fn ensure(emit: Emit, root: Option<&Path>) -> Result<Arc<Session>, String> {
+async fn ensure(
+    emit: Emit,
+    base: &Path,
+    root: Option<&Path>,
+) -> Result<Arc<Session>, String> {
     let _starting = STARTING.lock().await;
     if let Some(session) = current() {
         if let Some(root) = root {
@@ -750,9 +795,10 @@ async fn ensure(emit: Emit, root: Option<&Path>) -> Result<Arc<Session>, String>
     let exe = find_browser().ok_or_else(|| {
         "no Microsoft Edge, Google Chrome, Chromium or Brave was found for the preview".to_string()
     })?;
+    std::fs::create_dir_all(base).map_err(|e| format!("no folder for the preview: {e}"))?;
     let profile = tempfile::Builder::new()
         .prefix("norn-preview-")
-        .tempdir()
+        .tempdir_in(base)
         .map_err(|e| format!("no folder for the preview: {e}"))?;
     let port = free_port()?;
     let mut command = tokio::process::Command::new(&exe);
@@ -782,6 +828,10 @@ async fn ensure(emit: Emit, root: Option<&Path>) -> Result<Arc<Session>, String>
     #[cfg(windows)]
     command.creation_flags(crate::commands::exec::CREATE_NO_WINDOW);
     // Linux: the browser ends with Norn Studio, even when that crashes.
+    // PDEATHSIG follows the *thread* that spawned the child — a tokio worker
+    // here, and the runtime lives as long as the app — so the signal fires
+    // when the app goes, not earlier. kill_on_drop and the window's shutdown
+    // hook are the backstops.
     #[cfg(target_os = "linux")]
     // SAFETY: prctl is async-signal-safe; nothing else runs in the child
     // before exec.
@@ -1030,7 +1080,11 @@ impl Session {
                 }
             ));
         }
-        let _ = tokio::time::timeout(LOAD_TIMEOUT, notified).await;
+        if tokio::time::timeout(LOAD_TIMEOUT, notified).await.is_err() && self.inner().loading {
+            // The page never said it arrived. Say so in the log the model
+            // reads, instead of letting it assume the page is there.
+            self.log(format!("{url} did not finish loading"));
+        }
         Ok(())
     }
 
@@ -1313,7 +1367,28 @@ pub fn allow(url: &str) {
 
 /// Runs a preview tool; the second value is a screenshot for vision models.
 pub async fn execute(
+    app: &AppHandle,
+    name: &str,
+    arguments: &str,
+    root: &Path,
+    vision: bool,
+) -> Result<(String, Option<String>), String> {
+    execute_inner(
+        emitter(app),
+        &profile_base(app)?,
+        name,
+        arguments,
+        root,
+        vision,
+    )
+    .await
+}
+
+/// The tool body, split from [`execute`] so the manual browser test runs with
+/// a fake emitter and a profile folder of its own.
+async fn execute_inner(
     emit: Emit,
+    base: &Path,
     name: &str,
     arguments: &str,
     root: &Path,
@@ -1321,7 +1396,7 @@ pub async fn execute(
 ) -> Result<(String, Option<String>), String> {
     let args = args_of(arguments)?;
     let session = if name == "preview_open" {
-        ensure(emit, Some(root)).await?
+        ensure(emit, base, Some(root)).await?
     } else {
         current()
             .ok_or_else(|| "the preview is not open; open a page with preview_open".to_string())?
@@ -1496,7 +1571,7 @@ async fn history_step(session: &Session, back: bool) -> Result<(), String> {
 #[tauri::command]
 pub async fn preview_open(app: AppHandle, url: String, root: Option<String>) -> Result<(), String> {
     let root = root.map(PathBuf::from);
-    let session = ensure(emitter(&app), root.as_deref()).await?;
+    let session = ensure(emitter(&app), &profile_base(&app)?, root.as_deref()).await?;
     session.agent.store(false, Ordering::Relaxed);
     if url.trim().is_empty() {
         return Ok(());
@@ -1688,9 +1763,11 @@ mod tests {
             }
         });
         let root = dir.path();
+        let prof = tempfile::tempdir().unwrap();
         let run = |name: &'static str, args: Value| {
             let emit = Arc::clone(&emit);
-            async move { execute(emit, name, &args.to_string(), root, true).await }
+            let base = prof.path();
+            async move { execute_inner(emit, base, name, &args.to_string(), root, true).await }
         };
         assert_eq!(
             approval_target(

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+use futures_util::TryStreamExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -23,6 +24,9 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 /// What one tool result may bring into the conversation.
 const MAX_RESULT: usize = 64 * 1024;
+/// What one HTTP answer may occupy in memory: a tool result may carry 64 KB,
+/// but a hostile or buggy server must not stream without bound.
+const MAX_BODY: usize = 1024 * 1024;
 /// A provider's limit for tool names.
 const MAX_NAME: usize = 64;
 
@@ -69,6 +73,46 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// The address rules for a streamable-HTTP server: http(s), no embedded
+/// credentials, and no link-local target — the cloud-metadata endpoint must
+/// never receive this server's headers, directly or through a redirect.
+/// Local addresses stay allowed: a local MCP server is the common case.
+fn validate_url(raw: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(raw.trim()).map_err(|e| format!("invalid address: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("the address must start with http:// or https://".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("the address must not carry credentials — use a header".into());
+    }
+    if let Some(host) = url.host_str()
+        && let Ok(ip) = host.parse::<std::net::IpAddr>()
+    {
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => v6.is_unicast_link_local(),
+        };
+        if blocked {
+            return Err("the address must not point at a link-local network".into());
+        }
+    }
+    Ok(url)
+}
+
+/// A header name must be a valid HTTP token and the value printable ASCII:
+/// reqwest silently drops what it cannot send, so an unvalidated pair turns a
+/// pasted CRLF block into a missing header or — worse — an injected one.
+fn valid_header(name: &str, value: &str) -> bool {
+    const TOKEN: &[u8] =
+        b"!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    !name.is_empty()
+        && name.len() <= 128
+        && name.bytes().all(|b| TOKEN.contains(&b))
+        && !value.is_empty()
+        && value.len() <= 8192
+        && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+}
+
 #[tauri::command]
 pub fn mcp_config(app: AppHandle) -> Config {
     load(&app)
@@ -91,24 +135,46 @@ pub async fn mcp_config_save(app: AppHandle, config: Config) -> Result<(), Strin
     }
     let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("mcp.json not saved: {e}"))?;
-    // Changed or removed servers start anew on next use.
+    // Changed or removed servers start anew on next use; their stale start-up
+    // errors go with them. Errors of UNCHANGED servers stay visible — saving
+    // elsewhere must not hide why another server is down.
     let keep: Vec<ServerConfig> = config.servers.into_iter().filter(|s| s.enabled).collect();
-    let gone: Vec<Arc<Server>> = {
+    let stale: Vec<String> = {
         let mut map = SERVERS.lock().map_err(|_| "state lock poisoned")?;
         let names: Vec<String> = map
             .iter()
-            .filter(|(_, s)| !keep.contains(&s.config))
+            .filter(
+                |(_, s)| match keep.iter().find(|k| k.name == s.config.name) {
+                    Some(k) => *k != s.config,
+                    None => true,
+                },
+            )
             .map(|(n, _)| n.clone())
             .collect();
-        names.iter().filter_map(|n| map.remove(n)).collect()
+        let gone: Vec<Arc<Server>> = names.iter().filter_map(|n| map.remove(n)).collect();
+        for s in gone {
+            s.end();
+        }
+        names
     };
-    for s in gone {
-        s.end();
-    }
     if let Ok(mut errors) = ERRORS.lock() {
-        errors.clear();
+        for name in &stale {
+            errors.remove(name);
+        }
     }
     Ok(())
+}
+
+/// Moves a server's stored variables/headers to the new key when the user
+/// renames the server in the settings — the frontend cannot read a secret to
+/// re-save it under the new name. A missing old key is not an error.
+#[tauri::command]
+pub async fn mcp_rename_secrets(app: AppHandle, from: String, to: String) -> Result<(), String> {
+    let Some(text) = crate::commands::keys::read_secret(&app, &from).await? else {
+        return Ok(());
+    };
+    crate::commands::keys::key_save(app.clone(), to.clone(), text).await?;
+    crate::commands::keys::key_delete(app, from).await
 }
 
 /// The variables (stdio) or headers (http) of a server, from the key store.
@@ -214,14 +280,25 @@ impl Server {
     async fn start(config: ServerConfig, secrets: Vec<(String, String)>) -> Result<Self, String> {
         let link = match config.kind.as_str() {
             "http" => {
-                let url = url::Url::parse(config.url.trim())
-                    .map_err(|e| format!("invalid address: {e}"))?;
-                if !matches!(url.scheme(), "http" | "https") {
-                    return Err("the address must start with http:// or https://".into());
+                let url = validate_url(&config.url)?;
+                for (k, v) in &secrets {
+                    if !valid_header(k, v) {
+                        return Err(format!("the header \"{k}\" is not a valid name/value pair"));
+                    }
                 }
                 Link::Http {
                     client: reqwest::Client::builder()
                         .connect_timeout(Duration::from_secs(15))
+                        // A redirect must not leave the address rules: the
+                        // approved server could 302 to a metadata endpoint
+                        // and hand over its headers. reqwest strips sensitive
+                        // headers on cross-origin hops by itself.
+                        .redirect(reqwest::redirect::Policy::custom(
+                            |attempt| match validate_url(attempt.url().as_ref()) {
+                                Ok(_) => attempt.follow(),
+                                Err(e) => attempt.error(e),
+                            },
+                        ))
                         .build()
                         .map_err(|e| e.to_string())?,
                     url: url.to_string(),
@@ -310,10 +387,17 @@ impl Server {
         let stderr = child.stderr.take().ok_or("no stderr")?;
         let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>> = Arc::default();
         let name = config.name.clone();
+        let stderr_name = name.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                log::debug!("mcp {name}: {}", line.chars().take(500).collect::<String>());
+                // Redacted before the cut, like the journal: a server that
+                // echoes its headers must not write the token into the log.
+                let safe = crate::commands::journal::redact(&line);
+                log::debug!(
+                    "mcp {stderr_name}: {}",
+                    safe.chars().take(500).collect::<String>()
+                );
             }
         });
         let answers = Arc::clone(&pending);
@@ -342,10 +426,21 @@ impl Server {
                     }
                     continue;
                 }
-                if let Some(n) = id.as_ref().and_then(Value::as_u64)
-                    && let Some(tx) = answers.lock().ok().and_then(|mut m| m.remove(&n))
-                {
-                    let _ = tx.send(message);
+                if let Some(n) = id.as_ref().and_then(Value::as_u64) {
+                    match answers.lock().ok().and_then(|mut m| m.remove(&n)) {
+                        Some(tx) => {
+                            let _ = tx.send(message);
+                        }
+                        // An answer for a request that is no longer open
+                        // (it timed out): the server misbehaves — say so
+                        // instead of staying silent about it.
+                        None if message.get("result").is_some()
+                            || message.get("error").is_some() =>
+                        {
+                            log::warn!("mcp {name}: an answer arrived for an unknown request id");
+                        }
+                        None => {}
+                    }
                 }
             }
             // The server ended: every open question fails.
@@ -466,7 +561,17 @@ impl Server {
             .get("content-type")
             .and_then(|v| v.to_str().ok())
             .is_some_and(|t| t.starts_with("text/event-stream"));
-        let text = response.text().await.map_err(|e| e.to_string())?;
+        // Read with a hard cap: response.text() would buffer an unbounded
+        // event stream before the (later) MAX_RESULT check ever applied.
+        let mut body: Vec<u8> = Vec::new();
+        let mut chunks = response.bytes_stream();
+        while let Some(chunk) = chunks.try_next().await.map_err(|e| e.to_string())? {
+            body.extend_from_slice(&chunk);
+            if body.len() > MAX_BODY {
+                return Err("the server's answer is too large".into());
+            }
+        }
+        let text = String::from_utf8_lossy(&body).into_owned();
         if !stream {
             return serde_json::from_str(&text)
                 .map(Some)
@@ -571,7 +676,11 @@ fn answer_in_stream(text: &str, id: u64) -> Option<Value> {
     found
 }
 
-/// mcp__server__tool, within the length providers accept.
+/// mcp__server__tool, within the length providers accept. Sanitisation is
+/// many-to-one ("a.b" and "a/b" clean to the same string) and long names get
+/// truncated, so any name that did NOT survive untouched carries a hash of
+/// the RAW tool name: shown names stay unique per server, and the approval
+/// grant keyed on a shown name can never cover a second tool.
 fn tool_name(server: &str, tool: &str) -> String {
     let clean: String = tool
         .chars()
@@ -584,13 +693,16 @@ fn tool_name(server: &str, tool: &str) -> String {
         })
         .collect();
     let name = format!("mcp__{server}__{clean}");
-    if name.len() <= MAX_NAME {
+    if clean == tool && name.len() <= MAX_NAME {
         return name;
     }
     let hash = tool.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     });
-    format!("{}_{:08x}", &name[..MAX_NAME - 9], hash as u32)
+    let suffix = format!("_{:08x}", hash as u32);
+    // name is pure ASCII (server and clean only carry ASCII), so the cut is safe.
+    let keep = MAX_NAME - suffix.len();
+    format!("{}{}", &name[..keep.min(name.len())], suffix)
 }
 
 pub fn is_tool(name: &str) -> bool {
@@ -815,7 +927,14 @@ mod tests {
             tool_name("github", "create_issue"),
             "mcp__github__create_issue"
         );
-        assert_eq!(tool_name("fs", "read.file"), "mcp__fs__read_file");
+        // A name that needed sanitising carries a hash of the raw tool name,
+        // so tools that clean alike stay apart — an "always" grant for one
+        // must never cover another.
+        assert_eq!(tool_name("fs", "read_file"), "mcp__fs__read_file");
+        let dotted = tool_name("fs", "read.file");
+        assert!(dotted.starts_with("mcp__fs__read_file"), "{dotted}");
+        assert_ne!(dotted, tool_name("fs", "read-file"));
+        assert_ne!(dotted, tool_name("fs", "read_file"));
         let long = tool_name("server", &"x".repeat(100));
         assert!(long.len() <= MAX_NAME && long.starts_with("mcp__server__"));
         assert_ne!(long, tool_name("server", &"x".repeat(101)));

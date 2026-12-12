@@ -89,7 +89,7 @@ static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     .collect()
 });
 
-fn redact(text: &str) -> String {
+pub(crate) fn redact(text: &str) -> String {
     SECRETS.iter().fold(text.to_string(), |s, (re, to)| {
         re.replace_all(&s, *to).into_owned()
     })

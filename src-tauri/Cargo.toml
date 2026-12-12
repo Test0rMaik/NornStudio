@@ -79,8 +79,9 @@ trash = "5"
 
 # Two windows would share one chat store and overwrite each other. Windows only:
 # macOS starts an app once anyway, and the Linux side needs a session bus.
-# The preview browser ends with the app (PR_SET_PDEATHSIG).
-[target.'cfg(target_os = "linux")'.dependencies]
+# Unix: the preview browser ends with the app (PR_SET_PDEATHSIG) and background
+# programs get their own process group (setsid) so the app can end the whole group.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
