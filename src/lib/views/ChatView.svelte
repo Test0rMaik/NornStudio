@@ -35,10 +35,8 @@ import {
 	openExternalUrl,
 	readImageFile,
 	clipboardReadImage,
-	fileChangeDiff,
 	memoryPath,
 	type Attachment,
-	type FileDiff,
 	type CheckpointInfo,
 	type RulesEnabled
 } from '../ipc';
@@ -224,30 +222,6 @@ function changedFiles(msg: ChatMsg): ChangedFile[] {
 		}
 	}
 	return [...files.values()];
-}
-
-/** The change shown in full: its row, and the diff or why there is none. */
-let openChange = $state<{ key: string; diff: FileDiff | null; error: string | null } | null>(null);
-
-async function toggleChange(key: string, file: ChangedFile): Promise<void> {
-	if (openChange?.key === key) {
-		openChange = null;
-		return;
-	}
-	openChange = { key, diff: null, error: null };
-	let diff: FileDiff | null = null;
-	let error: string | null = null;
-	try {
-		diff = await fileChangeDiff(file.fullPath, file.backup);
-	} catch (err) {
-		error = String(err);
-	}
-	if (openChange?.key === key) openChange = { key, diff, error };
-}
-
-async function undoChange(msg: ChatMsg, file: ChangedFile): Promise<void> {
-	openChange = null;
-	await chat.undoChange(msg, file.fullPath);
 }
 
 /** The copy button of a code block; the blocks are rendered as plain HTML. */
@@ -1181,42 +1155,24 @@ function newChat(): void {
 	{/each}
 {/snippet}
 
-{#snippet changes(msg: ChatMsg, key: string)}
+{#snippet changesLine(msg: ChatMsg)}
 	{@const files = changedFiles(msg)}
 	{#if files.length}
-		<div class="changes">
-			{#each files as file (file.fullPath)}
-				{@const row = `${key}:${file.fullPath}`}
-				{@const open = openChange?.key === row}
-				<div class="change" class:undone={file.undone}>
-					<button
-						class="change-file"
-						title={file.fullPath}
-						aria-expanded={open}
-						disabled={file.undone}
-						onclick={() => void toggleChange(row, file)}
-					>
-						<span class="change-name">{file.path}</span>
-						<span class="change-added">+{file.added}</span>
-						<span class="change-removed">−{file.removed}</span>
-					</button>
-					{#if file.undone}
-						<span class="change-undo">{t('chat.undone')}</span>
-					{:else}
-						<button
-							class="change-undo"
-							disabled={chat.busy}
-							onclick={() => void undoChange(msg, file)}>{t('chat.undo')}</button
-						>
-					{/if}
-				</div>
-				{#if open && openChange?.diff}
-					<DiffText diff={openChange.diff} />
-				{:else if open && openChange?.error}
-					<p class="change-error">{openChange.error}</p>
-				{/if}
-			{/each}
-		</div>
+		{@const added = files.reduce((sum, f) => sum + f.added, 0)}
+		{@const removed = files.reduce((sum, f) => sum + f.removed, 0)}
+		<!-- The full list lives in the changes rail of the projects page: a
+		     turn with hundreds of files must not push the answer's summary out
+		     of sight, so the chat keeps one line that points there (user ask
+		     2026-12-12). -->
+		<button
+			class="changes-line"
+			title={t('changes.openHint')}
+			onclick={() => (ui.sidebarView = 'core.projects')}
+		>
+			<span>{t('changes.filesChanged').replace('{n}', String(files.length))}</span>
+			<span class="change-added">+{added}</span>
+			<span class="change-removed">−{removed}</span>
+		</button>
 	{/if}
 {/snippet}
 
@@ -1507,7 +1463,7 @@ function newChat(): void {
 									{@render failure(msg, i)}
 								</div>
 							{/if}
-							{@render changes(msg, `${chat.activeId}:${i}`)}
+							{@render changesLine(msg)}
 						</div>
 					{:else}
 					<div class="body">
@@ -2541,58 +2497,29 @@ function newChat(): void {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-	.changes {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		padding: 6px 12px;
-		border: 1px solid var(--border);
-		border-radius: 10px;
-		font-size: 13px;
-	}
-	.change,
-	.change-file {
+	.changes-line {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		min-width: 0;
-	}
-	.change-file {
-		flex: 1;
-		height: 26px;
-		padding: 0;
+		gap: 8px;
+		margin: 2px 0;
+		padding: 2px 12px;
 		border: none;
+		border-radius: 8px;
 		background: none;
+		color: var(--fg-muted);
 		font: inherit;
+		font-size: 12px;
 		text-align: left;
+		cursor: pointer;
 	}
-	.change-name {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.changes-line:hover {
+		background: var(--bg-hover);
+		color: var(--fg);
 	}
 	.change-added {
 		color: var(--fg-success);
 	}
 	.change-removed {
-		color: var(--fg-error);
-	}
-	.change.undone .change-name {
-		text-decoration: line-through;
-	}
-	.change-undo {
-		flex: none;
-		width: 130px;
-		height: 24px;
-		padding: 0 8px;
-		font-size: 12px;
-		line-height: 22px;
-		text-align: center;
-		color: var(--fg-muted);
-	}
-	.change-error {
-		margin: 0;
-		font-size: 12px;
 		color: var(--fg-error);
 	}
 	.body :global(code),
