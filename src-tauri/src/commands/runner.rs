@@ -1950,7 +1950,7 @@ async fn preview_call(
         .await?;
         preview::allow(&url);
     }
-    preview::execute(preview::emitter(&ctx.app), name, arguments, root, vision).await
+    preview::execute(&ctx.app, name, arguments, root, vision).await
 }
 
 /// One write_file call (Phase 3a): ask the user (unless writes are already

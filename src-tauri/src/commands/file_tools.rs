@@ -198,9 +198,16 @@ fn read_file(args: &Value, root: &Path) -> Result<String, String> {
     for line in text.split_inclusive('\n').skip(first - 1).take(limit) {
         if out.len() + line.len() > MAX_READ_BYTES {
             if out.is_empty() {
-                // One line longer than a whole read.
-                out.push_str(&line[..line.floor_char_boundary(MAX_READ_BYTES)]);
-                out.push_str("\n[this line is cut]");
+                // One line longer than a whole read. Offset counts lines, so
+                // the tail of this line cannot be read back; the cut says how
+                // much is missing instead of pretending the line was whole.
+                let cut = line.floor_char_boundary(MAX_READ_BYTES);
+                out.push_str(&line[..cut]);
+                out.push_str(&format!(
+                    "\n[this line is {} bytes; the first {cut} are shown, \
+                     the rest of the line cannot be read back]",
+                    line.len()
+                ));
                 last += 1;
             }
             break;
@@ -569,6 +576,26 @@ mod tests {
         let write = json!({ "path": "long.txt", "content": "x" });
         let err = execute("write_file", &write.to_string(), dir.path()).unwrap_err();
         assert!(err.contains("edit_file"), "{err}");
+    }
+
+    #[test]
+    fn a_line_longer_than_a_whole_read_is_cut_on_a_char_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        // 65535 ASCII bytes, then a two-byte character: the cut at 65536 must
+        // land before the character, not inside it.
+        let text = format!("{}ü\nsecond\n", "a".repeat(MAX_READ_BYTES - 1));
+        std::fs::write(dir.path().join("cut.txt"), &text).unwrap();
+        let out = execute(
+            "read_file",
+            &json!({ "path": "cut.txt" }).to_string(),
+            dir.path(),
+        )
+        .unwrap();
+        assert!(out.starts_with(&"a".repeat(MAX_READ_BYTES - 1)));
+        assert!(!out.contains('\u{fffd}'));
+        // The cut says what is missing; the continuation still reaches line 2.
+        assert!(out.contains("cannot be read back"));
+        assert!(out.contains("read on with offset 2"));
     }
 
     /// Scratch writes at the workspace root park in `.norn/` (and the git

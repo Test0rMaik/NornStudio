@@ -26,6 +26,9 @@ interface Row extends Server {
 	argsText: string;
 	secretsText: string;
 	hasSecrets: boolean;
+	/** The name the config was loaded with: a renamed row migrates its
+	 *  stored secrets from the old key to the new one. */
+	origName: string;
 }
 
 let rows = $state<Row[]>([]);
@@ -40,7 +43,8 @@ async function load(): Promise<void> {
 			...s,
 			argsText: s.args.join('\n'),
 			secretsText: '',
-			hasSecrets: await keyPresent(`mcp:${s.name}`).catch(() => false)
+			hasSecrets: await keyPresent(`mcp:${s.name}`).catch(() => false),
+			origName: s.name
 		}))
 	);
 }
@@ -56,8 +60,20 @@ function add(): void {
 		url: '',
 		argsText: '',
 		secretsText: '',
-		hasSecrets: false
+		hasSecrets: false,
+		origName: ''
 	});
+}
+
+/** A header name must be a valid HTTP token, a value printable ASCII —
+ *  anything else the backend refuses (and reqwest would silently drop). */
+function validSecret(name: string, value: string): boolean {
+	return (
+		/^[A-Za-z0-9!#$%&'*+\-.^_`|~]{1,128}$/.test(name) &&
+		value.length > 0 &&
+		value.length <= 8192 &&
+		!/[\x00-\x1f\x7f]/.test(value)
+	);
 }
 
 function parseSecrets(text: string): Record<string, string> | null {
@@ -67,7 +83,10 @@ function parseSecrets(text: string): Record<string, string> | null {
 		if (!trimmed) continue;
 		const sep = trimmed.search(/[=:]/);
 		if (sep < 1) return null;
-		map[trimmed.slice(0, sep).trim()] = trimmed.slice(sep + 1).trim();
+		const name = trimmed.slice(0, sep).trim();
+		const value = trimmed.slice(sep + 1).trim();
+		if (!validSecret(name, value)) return null;
+		map[name] = value;
 	}
 	return map;
 }
@@ -94,7 +113,19 @@ async function save(): Promise<void> {
 				return;
 			}
 		}
-		await invoke('mcp_config_save', { config: { servers } });
+		// The key store FIRST: a config saved without its secrets leaves a
+		// server that starts unauthenticated and fails in a confusing way.
+		// A rename moves the stored secrets to the new key (the frontend
+		// cannot read them to re-save); a missing old key is a no-op.
+		for (const r of rows) {
+			const name = r.name.trim();
+			if (r.origName && r.origName !== name) {
+				await invoke('mcp_rename_secrets', {
+					from: `mcp:${r.origName}`,
+					to: `mcp:${name}`
+				});
+			}
+		}
 		for (const r of rows) {
 			const secrets = parseSecrets(r.secretsText);
 			if (r.secretsText.trim() && secrets) {
@@ -103,6 +134,8 @@ async function save(): Promise<void> {
 				r.hasSecrets = true;
 			}
 		}
+		await invoke('mcp_config_save', { config: { servers } });
+		for (const r of rows) r.origName = r.name.trim();
 		await check();
 	} catch (err) {
 		message = String(err);
@@ -113,12 +146,22 @@ async function save(): Promise<void> {
 
 async function remove(index: number): Promise<void> {
 	const [gone] = rows.splice(index, 1);
-	if (gone.name && gone.hasSecrets) await keyDelete(`mcp:${gone.name}`).catch(() => {});
+	if (gone.hasSecrets) {
+		// Both names: a rename that was never saved leaves the key under the
+		// old one, the saved one under the new.
+		await keyDelete(`mcp:${gone.name}`).catch(() => {});
+		if (gone.origName && gone.origName !== gone.name) {
+			await keyDelete(`mcp:${gone.origName}`).catch(() => {});
+		}
+	}
 	await save();
 }
 
 async function forget(row: Row): Promise<void> {
 	await keyDelete(`mcp:${row.name}`).catch(() => {});
+	if (row.origName && row.origName !== row.name) {
+		await keyDelete(`mcp:${row.origName}`).catch(() => {});
+	}
 	row.hasSecrets = false;
 }
 

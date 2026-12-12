@@ -49,6 +49,13 @@ class TerminalStore {
 	private setList(list: TerminalInfo[]): void {
 		const known = new Set(this.list.map((e) => e.id));
 		this.list = list;
+		// The backend evicts finished commands past its cap; the panel drops
+		// their output too instead of keeping every command it ever showed.
+		const alive = new Set(list.map((e) => e.id));
+		for (const key of Object.keys(this.output)) {
+			const id = Number(key);
+			if (!alive.has(id)) delete this.output[id];
+		}
 		for (const e of list) {
 			if (!known.has(e.id) && this.output[e.id] === undefined) void this.load(e.id);
 		}
