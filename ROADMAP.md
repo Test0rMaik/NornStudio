@@ -4,16 +4,13 @@
 > from multiple providers (Claude, OpenAI, Gemini, Ollama, remote llama.cpp/OpenAI-compatible
 > endpoints) with GitHub as a first-class citizen.
 
-**Status:** Phase 1 (provider bus, chat, key vault, slot governor) shipped in
-0.2.0 (2026-12-06); smoke test against gx10 llama.cpp + Claude subscription in
-progress. Phase 1e (rules) shipped in 0.4.0 (2026-12-06); context awareness +
-auto-compaction shipped in 0.5.0 (2026-12-07); local AI tools discovery shipped
-in 0.6.0 (2026-12-07); workspace file tools + the chat UX set (image previews,
-recent folders, message queue, live tree refresh, open-at-end) shipped in
-0.7.0 (2026-12-07); the skills library (Phase 1c) with explicit `/name`
-delivery shipped in 0.8.0 (2026-12-07); web access tools (Phase 1d) shipped
-in 0.9.0 (2026-12-07); command tooling (Phase 1f) shipped in 0.10.0
-(2026-12-08). Phase 2 and 3 pending.
+**Status:** Phases 0 through 5 shipped through 0.29.0 (2026-12-10). The
+0.30.x agent-UX batch (decision cards, mid-turn message queue, ComfyUI image
+generation) and the 0.31.0 work-surface batch (targeted file edits, change
+review with the project summary rail, terminal and web preview panels, MCP
+servers, the project session tree, programs started from chat) shipped
+through 0.31.0 (2026-12-12). What is left of the plan lives in the
+Long-Term Vision below.
 
 ---
 
@@ -803,9 +800,47 @@ Plus a Rules page where every rule source is visible, openable and editable.
 - [x] p521 lockfile bump (cargo audit advisory via `age`, scrypt-only use)
 - [x] i18n en/de; gates + audit + review passes
 
+## Phase 6 — Work surfaces & review batch (0.30.x – 0.31.0)
+
+Shipped after Phase 5 in two batches: the 0.30.x agent-UX batch and the
+0.31.0 work-surface batch (PR #12, released 2026-12-12).
+
+- [x] **Decision cards & mid-turn queue** (0.30.x): `ask_user` option cards
+      park a turn; messages typed while a turn runs queue up and go out when
+      it ends
+- [x] **ComfyUI image generation** (0.30.x): `generate_image` on connected
+      ComfyUI servers with checkpoint-verified diffusion families
+- [x] **Targeted file edits** (0.31.0): `edit_file` changes single passages
+      of a file instead of rewriting it whole; long files read in parts
+- [x] **Change review & summary rail** (0.31.0): every write is journaled
+      with a kept backup; the review shows its diff and takes it back. The
+      projects page carries the summary rail: the changes of each project
+      with their undo, the files the model created, the workspace's folders,
+      the rule sources and memory docs that steer it, and its write, command
+      and auto-approve state; the chat keeps a one-line pointer so a turn
+      with hundreds of files never buries the answer
+- [x] **Terminal panel** (0.31.0): the output of the model's commands under
+      the chat, background programs listed and stopped, output memory-only
+- [x] **Web preview panel** (0.31.0): a CDP-driven browser beside the chat in
+      desktop or phone view; the model reads, clicks, types and screenshots
+      it; guarded same-tab navigation, empty profile deleted afterwards
+- [x] **MCP servers** (0.31.0): program or HTTP MCP tools join the tool loop;
+      every call asks first, "always" holds for one tool in one conversation,
+      tool names stay unique across servers
+- [x] **Projects as a session tree** (0.31.0): the sidebar's Projects page
+      groups every session under its project with live/waiting dots, relink
+      for moved folders, chat assignment and removal
+- [x] **Programs started from chat** (0.31.0): background programs with
+      process-group kill and a shutdown when the window closes
+- [x] **Auto-approve semantics** (0.31.0): auto mode skips every write card
+      in the workspace, changes stay journaled and undoable; files that can
+      run code or steer the project ask outside auto mode and say why; the
+      agent's own working files never ask
+
 ## Long-Term Vision (post-MVP)
 
-- [ ] MCP (Model Context Protocol) client support
+- [x] MCP (Model Context Protocol) client support (0.31.0: program and HTTP
+      servers, per-tool "always" per conversation)
 - [ ] Multi-agent orchestration (planner → workers → reviewer chains)
 - [ ] Codebase RAG / semantic search over open projects
 - [ ] Local model lifecycle management (download, serve, monitor via Ollama/llama.cpp APIs)
