@@ -21,7 +21,21 @@ Settings → Modules.
   conversations inside the window.
 - **Workspace file tools** — with a folder open, the model can list, read and
   write files through a tool loop; every change shows up live in the explorer
-  tree. Writes are guarded against clobbering external edits.
+  tree. Writes are guarded against clobbering external edits, and the model
+  changes single passages of a file (`edit_file`) instead of writing it whole.
+- **Change review & summary rail** — every write is journaled with a kept
+  backup, so the change review can show its diff and take it back; the
+  projects page carries a summary rail on the right: the changes of each
+  project with their undo, the files the model created, the workspace's
+  folders, the rule sources and memory docs that steer it, and its write,
+  command and auto-approve state.
+- **Terminal & web preview** — a panel below the chat shows the output of the
+  commands the model runs and stops programs it leaves running; a panel
+  beside the chat drives a real browser in a desktop or phone view, which the
+  model reads, clicks, types through and screenshots.
+- **MCP servers** — tools of outside MCP servers (program or HTTP address)
+  join the tool loop; every call asks first, "always" holds for one tool in
+  one conversation.
 - **Local AI tools discovery** — scans the machine (and registered hosts) for
   Ollama, llama.cpp, LM Studio, ComfyUI and Imagination Studio endpoints,
   probes their capabilities, registers text servers as providers in one
@@ -60,7 +74,9 @@ Settings → Modules.
   memory doc injected into turns after rules and skills.
 - **Project workspaces** — register folders as projects; each keeps its own
   chats, tabs, default provider/model and last view. Chat tabs stream in
-  parallel, reorder by drag, and close with middle-click.
+  parallel, reorder by drag, and close with middle-click. The Projects page
+  shows every project as a tree with its sessions, and opens the summary
+  rail beside it.
 - **Code editor** — CodeMirror 6 with syntax highlighting for JS/TS, Rust,
   Python, Markdown, YAML, CSS, HTML/XML, SQL, C/C++ and shell scripts in
   both themes, plus save, wrap and open-at-line.
@@ -72,15 +88,17 @@ Settings → Modules.
 
 ## Status
 
-Version 0.30.27 — Phases 0 through 5 complete (skeleton, provider registry &
+Version 0.31.0 — Phases 0 through 5 complete (skeleton, provider registry &
 chat, local tools discovery, skills, web access, rules, command tooling,
 source control, GitHub integration, commit graph, the agent follow view with
 its audit pipeline, conversation checkpoints and memory docs, project
 workspaces with parallel chat turns, and the Rules page over the shared
-global rules file), plus the full specialist-review follow-up batches and
-the 0.30.x agent-UX batch (decision cards, mid-turn message queue,
-ComfyUI image generation, raised tool-round ceiling). See
-[ROADMAP.md](ROADMAP.md) for the plan and progress.
+global rules file), plus the full specialist-review follow-up batches, the
+0.30.x agent-UX batch (decision cards, mid-turn message queue, ComfyUI image
+generation, raised tool-round ceiling) and the 0.31.0 batch: targeted file
+edits with change review and undo, the project summary rail, terminal and
+web preview panels, MCP server tools, and programs started straight from
+chat. See [ROADMAP.md](ROADMAP.md) for the plan and progress.
 
 ## Development
 
