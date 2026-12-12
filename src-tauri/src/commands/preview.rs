@@ -780,11 +780,7 @@ fn profile_base(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// The running preview, started when needed.
-async fn ensure(
-    emit: Emit,
-    base: &Path,
-    root: Option<&Path>,
-) -> Result<Arc<Session>, String> {
+async fn ensure(emit: Emit, base: &Path, root: Option<&Path>) -> Result<Arc<Session>, String> {
     let _starting = STARTING.lock().await;
     if let Some(session) = current() {
         if let Some(root) = root {

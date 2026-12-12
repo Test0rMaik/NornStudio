@@ -1609,28 +1609,33 @@ function newChat(): void {
 									transcriptItems(stream.segments, stream.tools),
 									`${stream.conversationId}:${stream.assistantIndex}`
 								)}
-								{#if stream.draft}
-									{@const draft = stream.draft}
-									<button
-										class="draft-line"
-										title={t(draftOpen ? 'chat.draft.hide' : 'chat.draft.show')}
-										aria-expanded={draftOpen}
-										onclick={toggleDraft}
-										><span class="spin" aria-hidden="true"></span>
-										{draftLabel(draft.name, draft.text)} · {elapsedLabel(draft.startedAt)}
-										<span class="chevron" class:open={draftOpen} aria-hidden="true">›</span></button
-									>
-									{#if draftOpen}
-										<pre class="draft-view" bind:this={draftEl} onscroll={onDraftScroll}>{draft.name ===
-											null
-												? draft.text.slice(-20000)
-												: draftBody(draft.text)}</pre>
+								<!-- The live line lives in a slot that keeps its room
+								     between rounds: appearing and vanishing must not move
+								     the whole transcript (user report 2026-12-12). -->
+								<div class="live-slot">
+									{#if stream.draft}
+										{@const draft = stream.draft}
+										<button
+											class="draft-line"
+											title={t(draftOpen ? 'chat.draft.hide' : 'chat.draft.show')}
+											aria-expanded={draftOpen}
+											onclick={toggleDraft}
+											><span class="spin" aria-hidden="true"></span>
+											{draftLabel(draft.name, draft.text)} · {elapsedLabel(draft.startedAt)}
+											<span class="chevron" class:open={draftOpen} aria-hidden="true">›</span></button
+										>
+										{#if draftOpen}
+											<pre class="draft-view" bind:this={draftEl} onscroll={onDraftScroll}>{draft.name ===
+												null
+													? draft.text.slice(-20000)
+													: draftBody(draft.text)}</pre>
+										{/if}
+									{:else if !cardPending && !stream.autoContinueSecs && !stream.tools.some((tool) => tool.ok === undefined) && nowMs - stream.lastEventAt > SILENCE_SECS * 1000}
+										<p class="draft-wait">{t('chat.draft.wait')} … {elapsedLabel(stream.lastEventAt)}</p>
+									{:else if stream.segments.length === 0 || stream.segments[stream.segments.length - 1].kind === 'prose'}
+										<p class="seg-prose"><span class="cursor">▍</span></p>
 									{/if}
-								{:else if !cardPending && !stream.autoContinueSecs && !stream.tools.some((tool) => tool.ok === undefined) && nowMs - stream.lastEventAt > SILENCE_SECS * 1000}
-									<p class="draft-wait">{t('chat.draft.wait')} … {elapsedLabel(stream.lastEventAt)}</p>
-								{:else if stream.segments.length === 0 || stream.segments[stream.segments.length - 1].kind === 'prose'}
-									<p class="seg-prose"><span class="cursor">▍</span></p>
-								{/if}
+								</div>
 						</div>
 					</div>
 				{/if}
@@ -1696,6 +1701,9 @@ function newChat(): void {
 								<div class="approval-argv">
 									<span class="approval-arg">{stream.approval.target}</span>
 								</div>
+								{#if stream.approval.sensitive}
+									<p class="approval-note">{t('chat.approvalSensitiveNote')}</p>
+								{/if}
 								{#if stream.approval.diff?.text}
 									<DiffText diff={stream.approval.diff} />
 								{/if}
@@ -2663,6 +2671,11 @@ function newChat(): void {
 		color: var(--fg);
 	}
 	/* Live status line: what the model is producing before it is visible. */
+	.live-slot {
+		/* One line of the 14px status text, kept between rounds so the
+		   line appearing and vanishing does not reflow the transcript. */
+		min-height: 21px;
+	}
 	.draft-line,
 	.draft-wait {
 		display: flex;
@@ -2992,6 +3005,11 @@ function newChat(): void {
 		color: var(--fg-muted);
 		font-family: monospace;
 		overflow-wrap: anywhere;
+	}
+	.approval-note {
+		margin: 4px 0 0;
+		font-size: 11px;
+		color: var(--fg-muted);
 	}
 	.approval-actions {
 		display: flex;

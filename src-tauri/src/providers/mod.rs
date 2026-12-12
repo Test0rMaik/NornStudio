@@ -356,6 +356,9 @@ pub enum ChatEvent {
         for_folder: bool,
         /// Writes: what would change in the file.
         diff: Option<crate::commands::changes::FileDiff>,
+        /// Writes: the file can run code or steer the project, so it asks
+        /// even in auto mode — the card says so.
+        sensitive: bool,
     },
     /// The model called ask_user (decision question): the turn PAUSES until
     /// `chat_question_answer` delivers the chosen option or free text, which
