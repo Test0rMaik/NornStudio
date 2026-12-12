@@ -66,6 +66,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to its first, plain form. While either tree is open the chat has no bar
   above it, only the ⋯ menu in its corner, and the open chat is marked once.
 
+### Fixed
+
+- **Windows test build** — the window-exit hook no longer calls the
+  Unix-only program cleanup, which does not exist on Windows; the job
+  object already ends background programs there. The Windows test job
+  compiles again.
+
 ## [0.30.27] - 2026-12-11
 
 ### Added
