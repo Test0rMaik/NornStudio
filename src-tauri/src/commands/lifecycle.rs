@@ -44,6 +44,10 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if matches!(event, tauri::WindowEvent::Destroyed) {
         crate::commands::preview::shutdown();
         crate::commands::mcp::shutdown();
+        // Unix-only: the live registry and its cleanup exist only there;
+        // Windows kills the programs with their job object when the app
+        // exits, so there is nothing to end here.
+        #[cfg(not(windows))]
         crate::commands::exec::shutdown_live();
     }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {

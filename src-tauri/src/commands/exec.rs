@@ -16,7 +16,11 @@
 
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
+// The live-program registry is Unix-only: Windows ends background programs
+// through the job object that owns them.
+#[cfg(not(windows))]
+use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
