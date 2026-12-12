@@ -589,6 +589,31 @@ pub fn start_turn(
                         .to_string(),
                 );
             }
+            // The rules and memory injected above are live input, not
+            // background: the model kept working past a rule or a note added
+            // mid-conversation (user report 2026-12-12).
+            if kind_for_mem == "chat" {
+                system_parts.push(
+                    "The rules, memory and project notes above are live input, not \
+                     background: check them again before every step and phase of the \
+                     task. A rule or memory note added or changed during this \
+                     conversation applies from now on; a step that ignores it counts \
+                     as not done."
+                        .to_string(),
+                );
+            }
+            // Same report day: a phase was announced as built while the build
+            // had never run (user report 2026-12-12).
+            if exec_tools.unwrap_or(false) || workspace_root.is_some() {
+                system_parts.push(
+                    "Report only what you verified in this turn: before you say a build, \
+                     test, typecheck or phase is done, run it and watch it pass, and \
+                     name the command and its result in the reply. A plan, a memory \
+                     note or an earlier claim is not evidence — the check runs again \
+                     before the report."
+                        .to_string(),
+                );
+            }
             let system = if system_parts.is_empty() {
                 None
             } else {
@@ -1558,6 +1583,7 @@ async fn await_approval(
         always: can_always,
         for_folder,
         diff,
+        sensitive: class == ActionClass::Write && write_access::is_sensitive(cwd, &target),
     });
     let mut how = "user";
     // Without a limit: an absent user has not decided anything. Stop ends the

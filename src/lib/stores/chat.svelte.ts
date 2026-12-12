@@ -666,6 +666,7 @@ export interface ChatStream {
 		always: boolean;
 		forFolder: boolean;
 		diff: FileDiff | null;
+		sensitive: boolean;
 	};
 	/** A decision question (ask_user) waiting for the user: the turn is
 	 *  parked in Rust until chatQuestionAnswer delivers the chosen option
@@ -2110,7 +2111,8 @@ class ChatStore {
 								cwd: event.payload.cwd,
 								always: event.payload.always,
 								forFolder: event.payload.for_folder,
-								diff: event.payload.diff
+								diff: event.payload.diff,
+								sensitive: event.payload.sensitive
 							};
 							notifyAway(t('notify.approval'), event.payload.target);
 							break;

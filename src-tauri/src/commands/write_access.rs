@@ -88,6 +88,13 @@ fn part_is_sensitive(part: &str, is_file: bool) -> bool {
     if !is_file {
         return false;
     }
+    // The agent's own working files (`.agent-…` plans, probes, notes, also
+    // the ones parked in `.norn/`): notes of the model itself, not project
+    // or tool config — a card on them asks the user to approve the model's
+    // own notes (user report 2026-12-12).
+    if p.starts_with(".agent-") {
+        return false;
+    }
     let ext = p.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     // Dotfiles configure tools (.env, .npmrc, .gitattributes, .bashrc, …).
     p.starts_with('.')
@@ -275,6 +282,10 @@ mod tests {
             "src/app.js",
             "docs/git.md",
             "a~b.txt",
+            // The agent's own working files: its notes, not project config.
+            ".agent-plan.md",
+            ".norn/.agent-plan.md",
+            ".norn/plan.md",
         ] {
             assert!(!is_sensitive(root, rel), "{rel}");
         }

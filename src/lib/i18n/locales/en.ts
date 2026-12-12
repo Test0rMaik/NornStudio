@@ -379,6 +379,8 @@ export default {
 	'chat.autoApproveHint': 'The model changes files in this chat without asking. Commands, scripts, build files and git internals still ask. Per conversation; off by default.',
 	'chat.approvalTitle': 'The model wants to run this command:',
 	'chat.approvalTitleWrite': 'The model wants to write this file:',
+	'chat.approvalSensitiveNote':
+		'This file can run code or steer the project, so it asks even in auto mode.',
 	'chat.approvalRun': 'Run',
 	'chat.approvalWrite': 'Write',
 	'chat.approvalAlways': 'Always allow',

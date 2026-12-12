@@ -380,6 +380,8 @@ export default {
 	'chat.autoApproveHint': 'Das Modell ändert in diesem Chat Dateien ohne Rückfrage. Befehle sowie Skripte, Build-Dateien und Git-Interna fragen weiter. Pro Chat; standardmäßig aus.',
 	'chat.approvalTitle': 'Das Modell möchte diesen Befehl ausführen:',
 	'chat.approvalTitleWrite': 'Das Modell möchte diese Datei schreiben:',
+	'chat.approvalSensitiveNote':
+		'Diese Datei kann Code ausführen oder das Projekt steuern – deshalb fragt sie auch im Auto-Modus.',
 	'chat.approvalRun': 'Ausführen',
 	'chat.approvalWrite': 'Schreiben',
 	'chat.approvalAlways': 'Immer erlauben',
