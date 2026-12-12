@@ -45,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directly and in the background instead of through `start`, so a crash
   right after the start comes back to it with the error.
 
+- **Auto-approve skips every write card** — with auto approve on, writes in
+  the open workspace run without a card, files that can run code or steer the
+  project included; each change stays in the journal and undoable in the
+  change review. Outside auto mode those files still ask, and the card says
+  why; the agent's own working files (`.agent-…`, `.norn/`) never ask.
+
 - **Projects in the sidebar** — the Projects entry opens the project tree in
   the sidebar: every project with its chats, the chats of no project and the
   latest chats not already shown above, with their project; rename, relink,

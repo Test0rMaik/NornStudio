@@ -380,7 +380,7 @@ export default {
 	'chat.approvalTitle': 'The model wants to run this command:',
 	'chat.approvalTitleWrite': 'The model wants to write this file:',
 	'chat.approvalSensitiveNote':
-		'This file can run code or steer the project, so it asks even in auto mode.',
+		'This file can run code or steer the project, so it asks even with a folder grant.',
 	'chat.approvalRun': 'Run',
 	'chat.approvalWrite': 'Write',
 	'chat.approvalAlways': 'Always allow',

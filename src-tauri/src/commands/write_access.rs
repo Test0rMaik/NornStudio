@@ -3,7 +3,8 @@
 //! the chat composer shows it and takes it back.
 //!
 //! A grant never covers files that run code on their own or steer the project
-//! or its agents (see [`is_sensitive`]) — those ask every time.
+//! or its agents (see [`is_sensitive`]) — those ask outside auto mode, whose
+//! skip covers every write card in the workspace (user decision 2026-12-12).
 //!
 //! Commands: a list of its own, for the folders where project work
 //! (see `command_guard::Verdict::Project`) runs without a card.

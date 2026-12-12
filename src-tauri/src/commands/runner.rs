@@ -1543,10 +1543,13 @@ async fn await_approval(
         }
         ActionClass::Write => {
             let can_grant = write_access::can_grant(cwd, &target);
-            let preapproved = if write_access::is_sensitive(cwd, &target) {
-                None
-            } else if ctx.auto_approve {
+            // Auto mode skips every write card in the workspace (user
+            // decision 2026-12-12), sensitive files included: the change
+            // stays journaled and undoable through the change review.
+            let preapproved = if ctx.auto_approve {
                 Some("auto")
+            } else if write_access::is_sensitive(cwd, &target) {
+                None
             } else {
                 (can_grant && write_access::is_granted(&ctx.app, cwd)).then_some("remembered")
             };
