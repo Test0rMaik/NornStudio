@@ -315,6 +315,10 @@ pub struct TurnRequest {
     /// Local tool endpoints (Tools page); drives the system note and the
     /// `generate_image` surface. Absent/empty = nothing to say.
     pub local_tools: Option<Vec<LocalToolEndpoint>>,
+    /// The interface language the user reads ('en'/'de'): the fallback reply
+    /// language for a turn whose user writing does not show another one.
+    /// Absent or unknown = the model infers from the user alone.
+    pub ui_language: Option<String>,
 }
 
 /// Starts one turn: books the governor slot, registers the follow-view task
@@ -346,6 +350,7 @@ pub fn start_turn(
         label,
         report_finding,
         local_tools,
+        ui_language,
     } = req;
     // Kept for the memory injection further down: both are moved into the
     // task registration below.
@@ -544,12 +549,21 @@ pub fn start_turn(
             }
             // Every note here is English; without this, answers drift into it.
             if kind_for_mem == "chat" {
-                system_parts.push(
-                    "Write in the language the user writes in, in every message of the \
+                // The interface language is the fallback (user report 2026-12-12):
+                // "the language the user writes in" left to the model's guess
+                // produced German draft replies inside an English app.
+                let base = "Write in the language the user writes in, in every message of the \
                      turn, also between tool calls. The language of these instructions, \
-                     of files and of tool output does not matter for that."
-                        .to_string(),
-                );
+                     of files and of tool output does not matter for that.";
+                match ui_language.as_deref() {
+                    Some(lang @ ("de" | "en")) => system_parts.push(format!(
+                        "{base} The studio interface the user reads is set to {lang}: treat \
+                         that as the language the user writes in unless their own messages \
+                         clearly use another, and keep every message of the turn — the draft \
+                         reply line included — in it."
+                    )),
+                    _ => system_parts.push(base.to_string()),
+                }
             }
             // The app takes this line out and offers it as a draft reply
             // (src/lib/suggestion.ts).

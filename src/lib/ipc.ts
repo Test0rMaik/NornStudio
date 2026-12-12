@@ -405,7 +405,10 @@ export function connectSubscription(providerId: string): Promise<void> {
  *  absent/false (the default, manual) lets the guard decide — safe reads
  *  and granted project work run, the rest ask.
  *  `execScope` is the conversation id the Rust side keys its "always allow"
- *  argv set by (per-send stream channels would only suppress one turn). */
+ *  argv set by (per-send stream channels would only suppress one turn).
+ *  `uiLanguage` is the resolved interface language ('en'/'de'): the model's
+ *  fallback reply language for a turn whose user writing shows no language
+ *  (absent = the model infers from the user alone). */
 /** One ask_user option on the wire: label + optional one-line description. */
 export interface QuestionOption {
 	label: string;
@@ -424,7 +427,8 @@ export function chatStream(
 	autoApprove: boolean,
 	commandAuto: boolean,
 	execScope: string | null,
-	localTools: { name: string; flavor: string; base_url: string }[] | null = null
+	localTools: { name: string; flavor: string; base_url: string }[] | null = null,
+	uiLanguage: string | null = null
 ): Promise<void> {
 	return invoke<void>('chat_stream', {
 		channel,
@@ -438,7 +442,8 @@ export function chatStream(
 		autoApprove,
 		commandAuto,
 		execScope,
-		localTools
+		localTools,
+		uiLanguage
 	});
 }
 
