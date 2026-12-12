@@ -381,7 +381,7 @@ export default {
 	'chat.approvalTitle': 'Das Modell möchte diesen Befehl ausführen:',
 	'chat.approvalTitleWrite': 'Das Modell möchte diese Datei schreiben:',
 	'chat.approvalSensitiveNote':
-		'Diese Datei kann Code ausführen oder das Projekt steuern – deshalb fragt sie auch im Auto-Modus.',
+		'Diese Datei kann Code ausführen oder das Projekt steuern – deshalb fragt sie auch mit Ordner-Freigabe.',
 	'chat.approvalRun': 'Ausführen',
 	'chat.approvalWrite': 'Schreiben',
 	'chat.approvalAlways': 'Immer erlauben',
