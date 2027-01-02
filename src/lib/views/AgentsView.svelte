@@ -250,7 +250,7 @@ onMount(() => () => {
 	if (timer !== null) clearInterval(timer);
 });
 
-/** Conversation groups in registry order, each with its tasks. */
+/** Conversation groups, newest work first, each with its tasks. */
 const groups = $derived.by(() => {
 	const out: { key: string; label: string; tasks: AgentTask[] }[] = [];
 	for (const task of agents.tasks) {
@@ -269,6 +269,11 @@ const groups = $derived.by(() => {
 		}
 		group.tasks.push(task);
 	}
+	// Newer work first on the page: a group sits where its newest task does.
+	const order = new Map(agents.tasks.map((x, i) => [x.id, i]));
+	const lastIdx = (g: { tasks: AgentTask[] }) =>
+		order.get(g.tasks[g.tasks.length - 1]?.id ?? '') ?? 0;
+	out.sort((a, b) => lastIdx(b) - lastIdx(a));
 	return out;
 });
 
@@ -340,10 +345,10 @@ function flatten(tasks: AgentTask[]): { task: AgentTask; depth: number }[] {
 			if (sub.length > 0) walk(sub, depth + 1);
 		}
 	};
-	walk(
-		tasks.filter((x) => x.parent === null || !ids.has(x.parent)),
-		0
-	);
+	// Roots newest-first (the registry lists oldest-first); children keep
+	// their creation order so a chain reads planner → workers down the page.
+	const roots = tasks.filter((x) => x.parent === null || !ids.has(x.parent));
+	for (const root of [...roots].reverse()) walk([root], 0);
 	return out;
 }
 
