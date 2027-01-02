@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.3] - 2027-01-03
+
+### Fixed
+
+- The Windows and macOS release builds again. A `[target.'cfg(target_os =
+  "linux")'.dependencies]` section had been placed in the middle of the
+  dependency list, and a target section ends the plain `[dependencies]`
+  table — everything below it (arboard, image, base64, ignore, regex,
+  trash, calamine, zip, quick-xml, tauri-plugin-updater) became
+  Linux-only, so the Windows and macOS builds failed with "cannot find
+  crate" for those deps. The section moved after all plain dependencies;
+  the Linux build is unchanged.
+- The rust-cache line for CI moved to `v1-rust`: the old `v0-rust`
+  caches were suspect after the failed release runs (a clean-cache run
+  proved the failures were the manifest, not the cache, but the old
+  entries stay unreachable rather than risk being trusted again).
+
 ## [0.50.2] - 2027-01-03
 
 ### Fixed
