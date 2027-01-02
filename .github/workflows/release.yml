@@ -31,6 +31,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # No fallback-key restore: a cache restored from an older key can
+          # carry a target/ that does not match the current lockfile, and
+          # rustc then fails with "cannot find crate" for deps that were
+          # never compiled (2027-01-02: the Windows and macOS caches were
+          # poisoned this way — 8 direct deps missing — while Linux, whose
+          # cache matched, built fine). An exact-key match is still reused,
+          # so healthy caches keep their speed.
+          restore-keys: ''
       - name: Install Tauri Linux system deps
         run: |
           sudo apt-get update
@@ -62,6 +70,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # No fallback-key restore — see the comment on the Linux job.
+          restore-keys: ''
       - run: npm ci
       - run: npm run tauri build
       - name: Collect installer and standalone exe
@@ -92,6 +102,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # No fallback-key restore — see the comment on the Linux job.
+          restore-keys: ''
       - run: npm ci
       # Universal: one dmg for Apple Silicon and Intel Macs alike.
       - run: npm run tauri build -- --target universal-apple-darwin
