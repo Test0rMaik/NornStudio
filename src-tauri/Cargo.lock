@@ -3207,7 +3207,7 @@ dependencies = [
 
 [[package]]
 name = "norn-studio"
-version = "0.50.3"
+version = "0.50.4"
 dependencies = [
  "age",
  "arboard",
@@ -3217,7 +3217,6 @@ dependencies = [
  "env_logger",
  "futures-util",
  "git2",
- "gtk",
  "ignore",
  "image",
  "keyring",
@@ -3226,7 +3225,6 @@ dependencies = [
  "notify",
  "open",
  "quick-xml 0.43.0",
- "raw-window-handle",
  "regex",
  "reqwest 0.12.28",
  "scraper",

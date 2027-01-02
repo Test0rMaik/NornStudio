@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.4] - 2027-01-02
+
+### Fixed
+
+- The app starts again on X11/Linux. The 0.50.2 taskbar-badge fix cleared
+  the GTK urgency hint by passing the X11 window id from
+  `raw_window_handle` to `gtk_window_set_urgency_hint` as if it were a
+  `GtkWindow` pointer — an XID is not a pointer, so the first `Focused`
+  event of every start segfaulted inside GTK: the 0.50.2 and 0.50.3
+  AppImages died about a second after launch on X11 (kernel: segfault in
+  libgtk-3). The hint is now lowered through the same tao call that
+  raises it — `request_user_attention(None)` → `set_urgency_hint(false)` —
+  which targets the real window. The `gtk` and `raw-window-handle`
+  dependencies added for the old approach are gone.
+
 ## [0.50.3] - 2027-01-03
 
 ### Fixed

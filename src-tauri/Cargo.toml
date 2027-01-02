@@ -1,6 +1,6 @@
 [package]
 name = "norn-studio"
-version = "0.50.3"
+version = "0.50.4"
 description = "Norn Studio - a standalone multi-provider AI development environment"
 authors = ["you"]
 edition = "2024"
@@ -87,18 +87,11 @@ zip = { version = "9.10", default-features = false, features = ["deflate"] }
 quick-xml = "0.43"
 tauri-plugin-updater = "2.14.1"
 
-# GTK bindings for the Linux taskbar-badge fix (clearing the urgency hint on
-# focus). Linux-only: the rest of the app never touches GTK directly. tao
-# builds against gtk 0.19, so this is already in the lock tree and matches the
-# window handles the app actually runs on.
-# NOTE: a [target.…] section ends the [dependencies] table — everything below
-# it is target-gated, so this section must stay after all plain dependencies
-# (2027-01-02: placing it mid-list made arboard/image/base64/ignore/regex/
-# trash/calamine/zip/quick-xml/tauri-plugin-updater Linux-only and broke the
-# Windows and macOS release builds with "cannot find crate").
-[target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.19"
-raw-window-handle = "0.6"
+# NOTE: a [target.…] section ends the plain [dependencies] table — keep every
+# target section below all plain dependencies (placing one mid-list made
+# everything under it target-gated and broke the Windows/macOS release builds;
+# 2027-01-02). The 0.50.4 taskbar-badge fix needs no direct GTK bindings:
+# request_user_attention(None) lowers the hint through tao's own call.
 
 # Two windows would share one chat store and overwrite each other. Windows only:
 # macOS starts an app once anyway, and the Linux side needs a session bus.

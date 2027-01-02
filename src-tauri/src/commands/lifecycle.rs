@@ -55,10 +55,13 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     // the X11/XEMBED hint stays demanded until someone turns it off, so on
     // Linux the taskbar button keeps its highlighted state after the window
     // was refocused — "unread notification" forever (user report 2027-01-03,
-    // Gentoo/X11). Clear it whenever the window becomes focused again.
+    // Gentoo/X11). Clear it whenever the window becomes focused again: tao
+    // lowers the hint on None (set_urgency_hint(request_type.is_some())),
+    // the very call that raises it. The window handle is an XID, not a
+    // GtkWindow pointer — casting it segfaulted every start (0.50.2).
     #[cfg(target_os = "linux")]
     if let tauri::WindowEvent::Focused(true) = event {
-        clear_urgency_hint(window);
+        let _ = window.request_user_attention(None);
     }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         let state = window.state::<LifecycleState>();
@@ -68,30 +71,6 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         } else {
             state.closing.store(false, Ordering::Relaxed);
         }
-    }
-}
-
-/// Clears the GTK urgency hint so the taskbar stops marking the app as
-/// demanding attention. `raw_window_handle` yields the X11 window id, which
-/// is the GTK window pointer tao itself passes to GTK — the same raw call
-/// tao makes when it sets the hint. A Wayland session has no X11 window
-/// (the session may run under XWayland, in which case an Xlib handle
-/// arrives here anyway); on native Wayland there is no taskbar hint to
-/// clear, and GNOME does not draw one.
-#[cfg(target_os = "linux")]
-fn clear_urgency_hint(window: &tauri::Window) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let Ok(handle) = window.window_handle() else {
-        return;
-    };
-    let RawWindowHandle::Xlib(x) = handle.as_raw() else {
-        return;
-    };
-    // XlibWindowHandle::window is the XID as isize; gboolean is c_int.
-    // SAFETY: the XID is the live GTK window tao created; this is the very
-    // function tao calls to raise the hint, with the flag lowered.
-    unsafe {
-        gtk::ffi::gtk_window_set_urgency_hint(x.window as *mut _, 0);
     }
 }
 
