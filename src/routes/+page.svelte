@@ -32,6 +32,7 @@ import { saveLocal } from '../lib/stores/storage';
 import { terminal } from '../lib/stores/terminal.svelte';
 import FilePanel from '../lib/components/FilePanel.svelte';
 import PathPicker from '../lib/components/PathPicker.svelte';
+import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 import Icon from '../lib/components/Icon.svelte';
 import PreviewPanel from '../lib/components/PreviewPanel.svelte';
 import { faults } from '../lib/stores/faults.svelte';
@@ -970,6 +971,8 @@ $effect(() => {
 {/if}
 
 <PathPicker />
+
+<ConfirmDialog />
 
 <style>
 	.copy-menu {

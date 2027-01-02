@@ -11,6 +11,7 @@
  */
 import { onMount, tick, untrack } from 'svelte';
 import { t } from '../i18n';
+import { confirm } from '../stores/confirm.svelte';
 import {
 	chat,
 	providerModelsList,
@@ -776,7 +777,11 @@ async function sendEdit(): Promise<void> {
 	if (!editing) return;
 	const { index, text } = editing;
 	const later = chat.turnsAfter(index);
-	if (later > 0 && !window.confirm(t('chat.editConfirm').replace('{n}', () => String(later)))) return;
+	if (
+		later > 0 &&
+		!(await confirm.ask({ message: t('chat.editConfirm').replace('{n}', () => String(later)) }))
+	)
+		return;
 	editing = null;
 	await chat.editAndResend(index, text);
 }
@@ -805,7 +810,8 @@ $effect(() => {
 async function setConfineProject(on: boolean): Promise<void> {
 	const root = ui.workspacePath;
 	if (!root || confineProjectBusy) return;
-	if (on && !window.confirm(t('chat.confineProjectConfirm').replace('{path}', () => root))) return;
+	if (on && !(await confirm.ask({ message: t('chat.confineProjectConfirm').replace('{path}', () => root) })))
+		return;
 	confineProjectBusy = true;
 	try {
 		confineProject = await commandConfineProjectSet(root, on);

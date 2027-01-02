@@ -7,6 +7,7 @@
  * assigns a global chat.
  */
 import { pathPicker } from '../stores/pathPicker.svelte';
+import { confirm } from '../stores/confirm.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { onMount, tick } from 'svelte';
 import { t } from '../i18n';
@@ -231,14 +232,19 @@ let downOnBackdrop = false;
 
 function removeProject(p: Project): void {
 	menu = null;
-	if (!window.confirm(t('projects.removeConfirm').replace('{name}', p.label))) return;
-	// Closing the open project comes first: its dirty-tab confirm can abort.
-	if (ui.workspacePath === p.path) ui.closeProject();
-	if (ui.workspacePath === p.path) return;
-	workspaces.removeProject(p.path);
-	// Its chats go to the global group, so they stay reachable.
-	chat.unstampWorkspace(p.path);
-	missing = new Set([...missing].filter((m) => m !== p.path));
+	// The whole removal is awaited: the confirm can land after the menu
+	// closed, and the project state may have moved on by then.
+	void (async () => {
+		if (!(await confirm.ask({ message: t('projects.removeConfirm').replace('{name}', p.label) })))
+			return;
+		// Closing the open project comes first: its dirty-tab confirm can abort.
+		if (ui.workspacePath === p.path) await ui.closeProject();
+		if (ui.workspacePath === p.path) return;
+		workspaces.removeProject(p.path);
+		// Its chats go to the global group, so they stay reachable.
+		chat.unstampWorkspace(p.path);
+		missing = new Set([...missing].filter((m) => m !== p.path));
+	})();
 }
 
 async function relinkProject(path: string): Promise<void> {
@@ -256,9 +262,9 @@ async function relinkProject(path: string): Promise<void> {
 	ui.setStatus(t('projects.relinked'), 'ok');
 }
 
-function assignChat(conv: Conversation, p: Project): void {
+async function assignChat(conv: Conversation, p: Project): Promise<void> {
 	menu = null;
-	if (!window.confirm(t('projects.assignConfirm'))) return;
+	if (!(await confirm.ask({ message: t('projects.assignConfirm') }))) return;
 	chat.setConversationWorkspace(conv.id, p.path);
 	ui.setStatus(t('projects.assigned'), 'ok');
 }

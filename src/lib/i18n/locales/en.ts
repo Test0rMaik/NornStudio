@@ -22,6 +22,8 @@ export default {
 	'module.core.search': 'Search',
 	'diff.cut': 'cut short',
 	'common.copy': 'Copy',
+	'common.ok': 'OK',
+	'common.cancel': 'Cancel',
 	'chat.copyCode': 'Copy',
 	'chat.regenerate': 'Regenerate',
 	'chat.edit': 'Edit',

@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.50.1] - 2027-01-03
+
+### Fixed
+
+- Confirmations use an in-app dialog instead of the native
+  `window.confirm` (system GTK rendering, off-theme — the "JavaScript"
+  popup seen when deleting a chat). The dialog follows the app theme,
+  cancels with Escape and the backdrop click, and answers everywhere the
+  old native one did: chat deletion (record and cleanup offers), project
+  remove/assign, project and tab closing with unsaved edits, project
+  switching, explorer trash/permanent delete, message edit resend,
+  project-folder write marking, MCP server removal, source-control
+  discard and merge abort, the update install, and the window-close
+  guard. No `window.confirm` call remains.
+
 ## [Unreleased]
 
 ## [0.50.0] - 2027-01-02

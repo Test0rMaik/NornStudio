@@ -10,6 +10,7 @@ import { onMount } from 'svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { keySave, keyDelete, keyPresent } from '../ipc';
 import { t } from '../i18n';
+import { confirm } from '../stores/confirm.svelte';
 import { ui } from '../stores/ui.svelte';
 import { settings } from '../stores/settings.svelte';
 import Toggle from './settings/Toggle.svelte';
@@ -316,7 +317,7 @@ async function remove(index: number): Promise<void> {
 	const name = row?.name.trim() ?? '';
 	if (
 		(name !== '' || row?.hasSecrets) &&
-		!window.confirm(t('mcp.removeConfirm').replace('{name}', name))
+		!(await confirm.ask({ message: t('mcp.removeConfirm').replace('{name}', name) }))
 	) {
 		return;
 	}

@@ -21,6 +21,7 @@ import {
 import { listen } from '@tauri-apps/api/event';
 import { mimeForName } from '../media';
 import { t } from '../i18n';
+import { confirm } from './confirm.svelte';
 import { git } from './git.svelte';
 import { baseName, dirName, joinPath, pathKey, pathWithin } from '../paths';
 import { saveLocal } from './storage';
@@ -121,9 +122,16 @@ class UiStore {
 			const reasons: string[] = [];
 			if (this.tabs.some((tab) => tab.dirty)) reasons.push(t('app.closeConfirm'));
 			if (this.turnRunning) reasons.push(t('app.closeRunningConfirm'));
-			if (reasons.length === 0 || window.confirm(reasons.join('\n\n'))) {
+			if (reasons.length === 0) {
 				void closeWindowConfirmed().catch(() => undefined);
+				return;
 			}
+			// The answer is awaited: the in-app dialog resolves later.
+			void confirm
+				.ask({ message: reasons.join('\n\n') })
+				.then((ok) => {
+					if (ok) void closeWindowConfirmed().catch(() => undefined);
+				});
 		}).catch(() => undefined);
 	}
 
@@ -374,13 +382,14 @@ class UiStore {
 		return done;
 	}
 
-	closeTab(path: string): void {
+	async closeTab(path: string): Promise<void> {
 		const idx = this.tabs.findIndex((tab) => tab.path === path);
 		if (idx === -1) return;
 		// C6: a dirty tab asks before it goes — closing is the one click that
-		// cannot be undone.
+		// cannot be undone. The question is awaited: the answer can land
+		// later, after the user switched views.
 		const tab = this.tabs[idx];
-		if (tab.dirty && !window.confirm(t('editor.discardTab'))) return;
+		if (tab.dirty && !(await confirm.ask({ message: t('editor.discardTab') }))) return;
 		this.tabs = this.tabs.filter((tab) => tab.path !== path);
 		this.syncDirtySoon();
 		if (this.activeTabPath === path) {
@@ -432,7 +441,10 @@ class UiStore {
 	 *  tab set, so unsaved tabs are asked about first — never dropped
 	 *  silently. */
 	async openWorkspace(path: string): Promise<void> {
-		if (this.tabs.some((tab) => tab.dirty) && !window.confirm(t('editor.projectSwitchConfirm'))) {
+		if (
+			this.tabs.some((tab) => tab.dirty) &&
+			!(await confirm.ask({ message: t('editor.projectSwitchConfirm') }))
+		) {
 			return;
 		}
 		this.restoring = true;
@@ -524,8 +536,11 @@ class UiStore {
 	/** Leaves the current project without opening another: welcome screen,
 	 *  tree and tabs gone. The registry entry and its session stay — leaving
 	 *  a project is not removing it (that is the Projects page's decision). */
-	closeProject(): void {
-		if (this.tabs.some((tab) => tab.dirty) && !window.confirm(t('editor.closeProjectConfirm'))) {
+	async closeProject(): Promise<void> {
+		if (
+			this.tabs.some((tab) => tab.dirty) &&
+			!(await confirm.ask({ message: t('editor.closeProjectConfirm') }))
+		) {
 			return;
 		}
 		workspaces.closeProject();
@@ -764,16 +779,21 @@ class UiStore {
 	async deleteEntry(path: string): Promise<boolean> {
 		if (this.isWorkspaceRoot(path)) return false;
 		const name = baseName(path);
-		if (!window.confirm(t('explorer.trashConfirm').replace('{name}', name))) return false;
+		if (!(await confirm.ask({ message: t('explorer.trashConfirm').replace('{name}', name) })))
+			return false;
 		const doomed = this.tabs.filter((tab) => pathWithin(path, tab.path) !== null);
-		if (doomed.some((tab) => tab.dirty) && !window.confirm(t('editor.discardTabsConfirm'))) {
+		if (
+			doomed.some((tab) => tab.dirty) &&
+			!(await confirm.ask({ message: t('editor.discardTabsConfirm') }))
+		) {
 			return false;
 		}
 		try {
 			await fsDelete(path);
 		} catch {
 			// No trash there (a network drive): for good, if that is wanted.
-			if (!window.confirm(t('explorer.deleteConfirm').replace('{name}', name))) return false;
+			if (!(await confirm.ask({ message: t('explorer.deleteConfirm').replace('{name}', name) })))
+				return false;
 			try {
 				await fsDelete(path, true);
 			} catch (err) {

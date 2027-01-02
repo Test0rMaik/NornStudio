@@ -3,6 +3,7 @@
  * by the sessions tree, the projects page and the Ctrl+Tab shortcut.
  */
 import { t } from './i18n';
+import { confirm } from './stores/confirm.svelte';
 import { checkpointDelete, memoryDelete } from './ipc';
 import { chat, type Conversation } from './stores/chat.svelte';
 import { ui } from './stores/ui.svelte';
@@ -63,20 +64,21 @@ export function switchBack(): void {
  *  orphaned state survives silently, and none is removed unasked. */
 export async function deleteChat(conv: Conversation): Promise<void> {
 	const name = conv.title || t('chat.newChat');
-	if (!window.confirm(t('projects.chatDeleteConfirm').replace('{name}', name))) return;
+	if (!(await confirm.ask({ message: t('projects.chatDeleteConfirm').replace('{name}', name) })))
+		return;
 	const artifacts = await chat.artifactsOf(conv.id);
 	let cleanup = false;
 	let cleanupFailed = false;
 	if (artifacts.memory && artifacts.checkpoints.length > 0) {
-		cleanup = window.confirm(
-			t('projects.chatDeleteCleanupBoth').replace('{n}', String(artifacts.checkpoints.length))
-		);
+		cleanup = await confirm.ask({
+			message: t('projects.chatDeleteCleanupBoth').replace('{n}', String(artifacts.checkpoints.length))
+		});
 	} else if (artifacts.memory) {
-		cleanup = window.confirm(t('projects.chatDeleteCleanupMemory'));
+		cleanup = await confirm.ask({ message: t('projects.chatDeleteCleanupMemory') });
 	} else if (artifacts.checkpoints.length > 0) {
-		cleanup = window.confirm(
-			t('projects.chatDeleteCleanupCheckpoints').replace('{n}', String(artifacts.checkpoints.length))
-		);
+		cleanup = await confirm.ask({
+			message: t('projects.chatDeleteCleanupCheckpoints').replace('{n}', String(artifacts.checkpoints.length))
+		});
 	}
 	if (cleanup) {
 		if (artifacts.memory) {

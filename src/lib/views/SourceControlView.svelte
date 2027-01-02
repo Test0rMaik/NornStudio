@@ -10,6 +10,7 @@ import { onMount } from 'svelte';
 import { git } from '../stores/git.svelte';
 import { scm } from '../stores/scm.svelte';
 import { ui } from '../stores/ui.svelte';
+import { confirm } from '../stores/confirm.svelte';
 import { t } from '../i18n';
 import Icon from '../components/Icon.svelte';
 
@@ -28,8 +29,8 @@ const staged = $derived(scm.changed.filter((e) => e.staged));
 // Not `!staged`: a file staged and then edited again belongs in both lists.
 const unstaged = $derived(scm.changed.filter((e) => e.unstaged));
 
-function discard(path: string): void {
-	if (!window.confirm(t('scm.discardConfirm').replace('{file}', path))) return;
+async function discard(path: string): Promise<void> {
+	if (!(await confirm.ask({ message: t('scm.discardConfirm').replace('{file}', path) }))) return;
 	void scm.discard(path);
 }
 
@@ -53,8 +54,8 @@ $effect(() => {
 	}
 });
 
-function abortMerge(): void {
-	if (window.confirm(t('scm.mergeAbortConfirm'))) void scm.abortMerge();
+async function abortMerge(): Promise<void> {
+	if (await confirm.ask({ message: t('scm.mergeAbortConfirm') })) void scm.abortMerge();
 }
 </script>
 

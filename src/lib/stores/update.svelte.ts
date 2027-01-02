@@ -17,6 +17,7 @@ import {
 	type UpdateProgress,
 } from '../ipc';
 import { t } from '../i18n';
+import { confirm } from './confirm.svelte';
 import { due } from '../update';
 import { errorKey, installBlockedBy } from '../installRules';
 import { settings } from './settings.svelte';
@@ -67,7 +68,7 @@ class UpdateStore {
 	async install(): Promise<void> {
 		if (this.phase !== 'idle') return;
 		if (this.blockedBy !== null) return;
-		if (!window.confirm(t('settings.updateInstallConfirm'))) return;
+		if (!(await confirm.ask({ message: t('settings.updateInstallConfirm') }))) return;
 		this.error = null;
 		this.phase = 'downloading';
 		this.progress = null;
