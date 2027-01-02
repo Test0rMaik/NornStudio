@@ -325,9 +325,7 @@ impl AgentState {
     pub fn clear_finished(&self) -> usize {
         let mut map = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
         let before = map.len();
-        map.retain(|_, t| {
-            matches!(t.status, TaskStatus::Running | TaskStatus::WaitingApproval)
-        });
+        map.retain(|_, t| matches!(t.status, TaskStatus::Running | TaskStatus::WaitingApproval));
         before - map.len()
     }
 }
@@ -388,10 +386,7 @@ pub fn agent_tasks_snapshot(state: tauri::State<'_, AgentState>) -> Vec<AgentTas
 /// Clean up for the follow view: remove the finished tasks so a long
 /// session's page does not pile up. Returns how many were removed.
 #[tauri::command]
-pub fn agent_clear_finished(
-    app: tauri::AppHandle,
-    agents: tauri::State<'_, AgentState>,
-) -> usize {
+pub fn agent_clear_finished(app: tauri::AppHandle, agents: tauri::State<'_, AgentState>) -> usize {
     let removed = agents.clear_finished();
     if removed > 0 {
         agents.push(&app);
@@ -615,11 +610,7 @@ mod tests {
             map.insert("w".into(), task("w", 4, TaskStatus::WaitingApproval));
         }
         assert_eq!(state.clear_finished(), 2);
-        let ids: Vec<String> = state
-            .snapshot()
-            .into_iter()
-            .map(|t| t.id)
-            .collect();
+        let ids: Vec<String> = state.snapshot().into_iter().map(|t| t.id).collect();
         assert_eq!(ids, vec!["l".to_string(), "w".to_string()]);
         // A second clean up is a no-op once nothing finished is left.
         assert_eq!(state.clear_finished(), 0);

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, State};
 
-use crate::commands::agents::{now_ms, AgentState, AgentTask, TaskStatus, WorkerAssignment};
-use crate::commands::runner::{start_turn, cancel_turn, ChatState, TurnRequest};
+use crate::commands::agents::{AgentState, AgentTask, TaskStatus, WorkerAssignment, now_ms};
+use crate::commands::runner::{ChatState, TurnRequest, cancel_turn, start_turn};
 use crate::providers::{ChatMessage, ProviderConfig, ToolSpec};
 
 /// Hard cap on the workers one planner may assign: past this the chain is
@@ -134,7 +134,10 @@ pub fn report_result_spec() -> ToolSpec {
 
 /// Validates one `assign_worker` call against the caps and the current
 /// worker count; the error goes back to the model as the tool result.
-pub(crate) fn parse_assign_worker(arguments: &str, current: usize) -> Result<WorkerAssignment, String> {
+pub(crate) fn parse_assign_worker(
+    arguments: &str,
+    current: usize,
+) -> Result<WorkerAssignment, String> {
     if current >= MAX_CHAIN_WORKERS {
         return Err(format!(
             "the chain already has {MAX_CHAIN_WORKERS} workers — finish the goal with the \
@@ -157,7 +160,9 @@ pub(crate) fn parse_assign_worker(arguments: &str, current: usize) -> Result<Wor
         return Err("title and instructions must not be empty".to_string());
     }
     if title.chars().count() > MAX_TITLE_CHARS {
-        return Err(format!("the title is longer than {MAX_TITLE_CHARS} characters"));
+        return Err(format!(
+            "the title is longer than {MAX_TITLE_CHARS} characters"
+        ));
     }
     if instructions.chars().count() > MAX_INSTRUCTIONS_CHARS {
         return Err(format!(
@@ -177,9 +182,7 @@ pub(crate) fn parse_report_result(arguments: &str) -> Result<String, String> {
         summary: String,
     }
     let args: Args = serde_json::from_str(arguments).map_err(|e| {
-        format!(
-            "invalid report_result arguments: {e} — pass a JSON object with summary"
-        )
+        format!("invalid report_result arguments: {e} — pass a JSON object with summary")
     })?;
     let summary = args.summary.trim();
     if summary.is_empty() {
@@ -241,7 +244,7 @@ async fn wait_child(agents: &AgentState, chain: &str, child: &str) -> WaitEnd {
         if let Some(t) = agents.get(child) {
             match t.status {
                 TaskStatus::Done | TaskStatus::Failed | TaskStatus::Stopped => {
-                    return WaitEnd::Terminal(t.status)
+                    return WaitEnd::Terminal(t.status);
                 }
                 _ => {}
             }
@@ -255,7 +258,10 @@ async fn wait_child(agents: &AgentState, chain: &str, child: &str) -> WaitEnd {
 
 /// The chain's end state: what the chain task closes as.
 enum ChainEnd {
-    Done { detail: String, result: Option<String> },
+    Done {
+        detail: String,
+        result: Option<String>,
+    },
     Failed(String),
     Stopped,
 }
@@ -281,7 +287,9 @@ pub async fn orchestra_start(
         return Err("a chain needs a goal".to_string());
     }
     if goal.chars().count() > MAX_GOAL_CHARS {
-        return Err(format!("the goal is longer than {MAX_GOAL_CHARS} characters"));
+        return Err(format!(
+            "the goal is longer than {MAX_GOAL_CHARS} characters"
+        ));
     }
     let root = workspace_root.trim().to_string();
     if root.is_empty() {
@@ -649,9 +657,7 @@ async fn run_chain(
         "{done} of {} worker(s) done{notes}{review}",
         workers.len(),
         notes = if failed > 0 || stopped > 0 {
-            format!(
-                ", {failed} failed, {stopped} stopped"
-            )
+            format!(", {failed} failed, {stopped} stopped")
         } else {
             String::new()
         },
@@ -709,8 +715,7 @@ mod tests {
     /// At the cap the planner is told to work with the workers it has.
     #[test]
     fn assign_worker_stops_at_the_cap() {
-        let err = parse_assign_worker(&assign("t", "x"), MAX_CHAIN_WORKERS)
-            .expect_err("over cap");
+        let err = parse_assign_worker(&assign("t", "x"), MAX_CHAIN_WORKERS).expect_err("over cap");
         assert!(err.contains("8 workers"));
     }
 
@@ -724,27 +729,44 @@ mod tests {
         .expect("valid");
         assert_eq!(ok, "Changed a.rs, tests pass.");
         assert!(parse_report_result("not json").is_err());
-        assert!(parse_report_result(&format!(
-            "{{\"summary\":{}}}",
-            serde_json::Value::String("".into())
-        ))
-        .is_err());
+        assert!(
+            parse_report_result(&format!(
+                "{{\"summary\":{}}}",
+                serde_json::Value::String("".into())
+            ))
+            .is_err()
+        );
         let long = "z".repeat(MAX_SUMMARY_CHARS + 1);
-        assert!(parse_report_result(&format!(
-            "{{\"summary\":{}}}",
-            serde_json::Value::String(long)
-        ))
-        .is_err());
+        assert!(
+            parse_report_result(&format!(
+                "{{\"summary\":{}}}",
+                serde_json::Value::String(long)
+            ))
+            .is_err()
+        );
     }
 
     /// The role filters are exactly the planned sets: the planner only
     /// looks, the worker works but gets no browser, media or MCP tools.
     #[test]
     fn role_filters_match_the_plan() {
-        for tool in ["read_file", "list_dir", "search", "web_search", "web_fetch", "assign_worker"] {
+        for tool in [
+            "read_file",
+            "list_dir",
+            "search",
+            "web_search",
+            "web_fetch",
+            "assign_worker",
+        ] {
             assert!(planner_allows(tool), "planner keeps {tool}");
         }
-        for tool in ["write_file", "edit_file", "run_command", "report_result", "command_output"] {
+        for tool in [
+            "write_file",
+            "edit_file",
+            "run_command",
+            "report_result",
+            "command_output",
+        ] {
             assert!(worker_allows(tool), "worker keeps {tool}");
         }
         assert!(!planner_allows("write_file"));
@@ -792,6 +814,9 @@ mod tests {
         let end_channel = "chain-1".to_string();
         assert_eq!(format!("{end_channel}/planner"), "chain-1/planner");
         assert_eq!(format!("{end_channel}/worker/2"), "chain-1/worker/2");
-        assert_eq!(format!("{end_channel}/review/security"), "chain-1/review/security");
+        assert_eq!(
+            format!("{end_channel}/review/security"),
+            "chain-1/review/security"
+        );
     }
 }
