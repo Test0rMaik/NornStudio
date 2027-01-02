@@ -148,9 +148,10 @@ impl Package {
         }
     }
 
-    /// The end of the release file's name for `version` (the names come
-    /// from the bundle output: `Norn.Studio_0.48.0_amd64.AppImage` and
-    /// friends).
+    /// The end of the release asset's name for `version`. The bundles on
+    /// disk keep the product name's space, but `gh` renames the asset to
+    /// a dot when it uploads — and that is the name the download address
+    /// carries, so this is the shape the feed and the allowlist use.
     fn file_name(self, version: &str) -> String {
         let end = match self {
             Self::AppImage => "amd64.AppImage",
