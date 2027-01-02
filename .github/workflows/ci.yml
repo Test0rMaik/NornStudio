@@ -63,13 +63,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          # No fallback-key restore — a cache restored from an older key can
-          # carry a target/ that does not match the current lockfile, and
-          # rustc then fails with "cannot find crate" for deps that were
-          # never compiled (2027-01-02 release run: Windows and macOS
-          # caches were poisoned this way). An exact-key match is still
-          # reused, so healthy caches keep their speed.
-          restore-keys: ''
+          # New cache line (2027-01-03) — the old v0-rust caches for
+          # Windows and macOS were corrupted; see the comment in
+          # release.yml.
+          prefix-key: v1-rust
       - name: Install Tauri Linux system deps
         run: |
           sudo apt-get update
@@ -98,8 +95,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          # No fallback-key restore — see the comment on the rust job.
-          restore-keys: ''
+          # New cache line — see the comment on the rust job.
+          prefix-key: v1-rust
       - run: cargo test --lib
         env:
           # A cdylib may not export more than 65535 symbols.
