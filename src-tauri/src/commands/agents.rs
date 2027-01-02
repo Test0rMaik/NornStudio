@@ -12,7 +12,7 @@
 //! pushes are spaced (PUSH_INTERVAL): a long turn would otherwise send its
 //! whole growing log twice per tool call.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -85,6 +85,14 @@ pub struct Finding {
     pub suggestion: String,
 }
 
+/// One worker assignment the planner made through `assign_worker`
+/// (Phase 11b): the chain engine spawns one worker turn per assignment.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct WorkerAssignment {
+    pub title: String,
+    pub instructions: String,
+}
+
 /// One deterministic (or chained-review) stage of an audit run, Phase 3d.
 /// The AgentsView Audit tab renders these as per-tool cards; the status
 /// vocabulary doubles as the wire spelling.
@@ -126,6 +134,13 @@ pub struct AgentTask {
     pub findings: Vec<Finding>,
     /// Audit pipeline stages (Phase 3d); empty for chat and plain reviews.
     pub audit_stages: Vec<AuditStage>,
+    /// Worker assignments the planner made through `assign_worker`
+    /// (Phase 11b); only a chain's planner task carries them.
+    pub assignments: Vec<WorkerAssignment>,
+    /// The `report_result` summary a chain worker reported (Phase 11b);
+    /// the first report per worker wins. Absent everywhere else.
+    #[serde(default)]
+    pub result: Option<String>,
 }
 
 /// Steps one task keeps for the follow view: the newest. A turn of several
@@ -290,6 +305,29 @@ impl AgentState {
             .get(id)
             .cloned()
     }
+
+    /// Ids of the LIVE children of one task — the stop cascade walks them
+    /// (Phase 11a). Finished children are already settled and never join.
+    pub fn live_children(&self, id: &str) -> Vec<String> {
+        let map = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .filter(|t| {
+                t.parent.as_deref() == Some(id)
+                    && matches!(t.status, TaskStatus::Running | TaskStatus::WaitingApproval)
+            })
+            .map(|t| t.id.clone())
+            .collect()
+    }
+
+    /// Drop every finished task from the registry (the follow view's clean
+    /// up): finished children go with their finished roots, live tasks stay.
+    /// Returns how many were removed.
+    pub fn clear_finished(&self) -> usize {
+        let mut map = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        let before = map.len();
+        map.retain(|_, t| matches!(t.status, TaskStatus::Running | TaskStatus::WaitingApproval));
+        before - map.len()
+    }
 }
 
 /// Make room for ONE more task: drop finished tasks oldest-first so the map
@@ -345,9 +383,21 @@ pub fn agent_tasks_snapshot(state: tauri::State<'_, AgentState>) -> Vec<AgentTas
     state.snapshot()
 }
 
+/// Clean up for the follow view: remove the finished tasks so a long
+/// session's page does not pile up. Returns how many were removed.
+#[tauri::command]
+pub fn agent_clear_finished(app: tauri::AppHandle, agents: tauri::State<'_, AgentState>) -> usize {
+    let removed = agents.clear_finished();
+    if removed > 0 {
+        agents.push(&app);
+    }
+    removed
+}
+
 /// Abort one cancellable task from the follow view: the same path as the
 /// chat strip's Stop (runner::cancel_turn), so stop semantics cannot drift
-/// between the two entry points.
+/// between the two entry points. A stopped task takes its live children
+/// with it (Phase 11a): stopping a chain stops the whole tree below it.
 #[tauri::command]
 pub fn agent_stop_task(
     app: tauri::AppHandle,
@@ -355,14 +405,41 @@ pub fn agent_stop_task(
     chat: tauri::State<'_, crate::commands::runner::ChatState>,
     id: String,
 ) -> Result<(), String> {
-    let task = agents.get(&id).ok_or("unknown task")?;
-    let channel = task.cancel_channel.ok_or("task is not cancellable")?;
-    let had_handle = crate::commands::runner::cancel_turn(&app, &chat, agents.inner(), &channel)?;
-    // Audit runs (Phase 3d) have no inflight join handle — the engine
-    // cooperatively polls its own task status — so a stop with no handle
-    // still has to park the task as Stopped for the engine to see.
+    // The requested task itself must exist and be stoppable; the children
+    // found on the way are best-effort — one finishing mid-cascade, or an
+    // engine that already cancelled it, is not an error.
+    stop_one(&app, &agents, &chat, &id)?;
+    let mut queue = agents.live_children(&id);
+    let mut seen: HashSet<String> = HashSet::new();
+    while let Some(next) = queue.pop() {
+        if !seen.insert(next.clone()) {
+            continue;
+        }
+        let _ = stop_one(&app, &agents, &chat, &next);
+        // Re-query after each stop: a cooperative engine may have queued
+        // another child just before noticing the stop itself.
+        queue.extend(agents.live_children(&next));
+    }
+    Ok(())
+}
+
+/// Stop ONE task: the runner's cancel path when it has a stream handle,
+/// the cooperative park when it has none (audit runs and chain parents —
+/// their engines poll their own task status).
+fn stop_one(
+    app: &tauri::AppHandle,
+    agents: &tauri::State<'_, AgentState>,
+    chat: &tauri::State<'_, crate::commands::runner::ChatState>,
+    id: &str,
+) -> Result<(), String> {
+    let task = agents.get(id).ok_or("unknown task")?;
+    let channel = task
+        .cancel_channel
+        .clone()
+        .ok_or("task is not cancellable")?;
+    let had_handle = crate::commands::runner::cancel_turn(app, chat, agents.inner(), &channel)?;
     if !had_handle {
-        agents.update(&app, &channel, |t| {
+        agents.update(app, &channel, |t| {
             if matches!(t.status, TaskStatus::Running | TaskStatus::WaitingApproval) {
                 t.status = TaskStatus::Stopped;
                 t.detail = "stopped by the user".to_string();
@@ -390,6 +467,8 @@ mod tests {
             tools: Vec::new(),
             findings: Vec::new(),
             audit_stages: Vec::new(),
+            assignments: Vec::new(),
+            result: None,
         }
     }
 
@@ -484,6 +563,57 @@ mod tests {
         assert_eq!(gate.admit(fired), Push::Later(PUSH_INTERVAL));
         gate.sent_later(fired + PUSH_INTERVAL);
         assert_eq!(gate.admit(fired + PUSH_INTERVAL * 3), Push::Now);
+    }
+
+    /// The stop cascade's lookup (Phase 11a): only LIVE children of the
+    /// asked id; finished children and other parents' children never join.
+    #[test]
+    fn live_children_lists_only_live_children() {
+        let state = AgentState::default();
+        {
+            let mut map = state.tasks.lock().unwrap();
+            map.insert("p".into(), task("p", 1, TaskStatus::Running));
+            let mut c1 = task("c1", 2, TaskStatus::Running);
+            c1.parent = Some("p".into());
+            let mut c2 = task("c2", 3, TaskStatus::Done);
+            c2.parent = Some("p".into());
+            let mut c3 = task("c3", 4, TaskStatus::WaitingApproval);
+            c3.parent = Some("p".into());
+            let mut other = task("o", 5, TaskStatus::Running);
+            other.parent = Some("q".into());
+            map.insert("c1".into(), c1);
+            map.insert("c2".into(), c2);
+            map.insert("c3".into(), c3);
+            map.insert("o".into(), other);
+        }
+        let mut kids = state.live_children("p");
+        kids.sort();
+        assert_eq!(kids, vec!["c1".to_string(), "c3".to_string()]);
+        // Parent ids are matched exactly: "o" belongs to "q", never to "p".
+        assert_eq!(state.live_children("q"), vec!["o".to_string()]);
+        assert!(state.live_children("c1").is_empty());
+        assert!(state.live_children("missing").is_empty());
+    }
+
+    /// Clean up drops every finished task — finished children with their
+    /// roots — while live tasks survive.
+    #[test]
+    fn clear_finished_keeps_only_live_tasks() {
+        let state = AgentState::default();
+        {
+            let mut map = state.tasks.lock().unwrap();
+            map.insert("r".into(), task("r", 1, TaskStatus::Done));
+            let mut c = task("c", 2, TaskStatus::Stopped);
+            c.parent = Some("r".into());
+            map.insert("c".into(), c);
+            map.insert("l".into(), task("l", 3, TaskStatus::Running));
+            map.insert("w".into(), task("w", 4, TaskStatus::WaitingApproval));
+        }
+        assert_eq!(state.clear_finished(), 2);
+        let ids: Vec<String> = state.snapshot().into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec!["l".to_string(), "w".to_string()]);
+        // A second clean up is a no-op once nothing finished is left.
+        assert_eq!(state.clear_finished(), 0);
     }
 
     /// The tool-log target mirrors the bubble: pattern beats path, argv last.

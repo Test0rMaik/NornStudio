@@ -24,8 +24,6 @@ pub fn run() {
         }
     }));
     builder
-        // Folder picker for "Open Folder…" in the explorer view.
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         // Remembers window size/position across sessions.
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -84,10 +82,12 @@ pub fn run() {
             commands::subscription::subscription_connect,
             commands::agents::agent_tasks_snapshot,
             commands::agents::agent_stop_task,
+            commands::agents::agent_clear_finished,
             commands::workflows::workflow_list,
             commands::workflows::workflow_start,
             commands::audit::audit_plan,
             commands::audit::audit_start,
+            commands::orchestra::orchestra_start,
             commands::chat::chat_stream,
             commands::checkpoints::checkpoint_list,
             commands::checkpoints::checkpoint_create,

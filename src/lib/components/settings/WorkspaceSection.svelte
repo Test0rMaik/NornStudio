@@ -4,7 +4,7 @@
  * option, so the old empty state is gone — future options appear here as
  * rows and groups, the registry idea made visible.
  */
-import { open } from '@tauri-apps/plugin-dialog';
+import { pathPicker } from '../../stores/pathPicker.svelte';
 import { t } from '../../i18n';
 import { settings } from '../../stores/settings.svelte';
 import SettingsSection from './SettingsSection.svelte';
@@ -13,7 +13,7 @@ import SettingRow from './SettingRow.svelte';
 
 /** The picker only produces absolute paths; setWorkBase refuses the rest. */
 async function pickBase(): Promise<void> {
-	const folder = await open({ directory: true, title: t('settings.workBaseSet') });
+	const folder = await pathPicker.pick({ mode: 'folder', title: t('settings.workBaseSet') });
 	if (typeof folder !== 'string') return;
 	settings.setWorkBase(folder);
 }

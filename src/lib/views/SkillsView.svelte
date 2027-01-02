@@ -13,7 +13,7 @@
  * shows stale counts after files changed outside the app.
  */
 import { onMount } from 'svelte';
-import { open } from '@tauri-apps/plugin-dialog';
+import { pathPicker } from '../stores/pathPicker.svelte';
 import { t } from '../i18n';
 import { chat } from '../stores/chat.svelte';
 import { ui } from '../stores/ui.svelte';
@@ -88,19 +88,14 @@ function rescan(): void {
 }
 
 async function addDirectory(): Promise<void> {
-	const picked = await open({
-		directory: true,
-		multiple: false,
-		title: t('skills.addDirectory')
-	});
+	const picked = await pathPicker.pick({ mode: 'folder', title: t('skills.addDirectory') });
 	if (typeof picked !== 'string') return;
 	await applyChange(() => skillsAddSource(picked, 'dir'));
 }
 
 async function addFile(): Promise<void> {
-	const picked = await open({
-		directory: false,
-		multiple: false,
+	const picked = await pathPicker.pick({
+		mode: 'open',
 		title: t('skills.addFile'),
 		filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
 	});

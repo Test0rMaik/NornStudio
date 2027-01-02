@@ -65,7 +65,7 @@ import {
 	sniffMime,
 	visionSupported
 } from '../attachments';
-import { open, save } from '@tauri-apps/plugin-dialog';
+import { pathPicker } from '../stores/pathPicker.svelte';
 import { conversationMarkdown, exportFileName } from '../chatExport';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import ProviderManager from './ProviderManager.svelte';
@@ -741,7 +741,8 @@ async function saveAsMarkdown(): Promise<void> {
 	const conv = chat.active;
 	if (!conv) return;
 	const title = conv.title || t('chat.newChat');
-	const path = await save({
+	const path = await pathPicker.pick({
+		mode: 'save',
 		defaultPath: exportFileName(title),
 		filters: [{ name: 'Markdown', extensions: ['md'] }]
 	});
@@ -1024,8 +1025,9 @@ const cardPending = $derived(
 	chat.activeStream?.approval !== undefined || chat.activeStream?.question !== undefined
 );
 let dockHeight = $state(0);
-/** Room the waiting card takes at the list's end. */
-const dockPad = $derived(cardPending ? dockHeight + 8 : 0);
+const streamDockOn = $derived(chat.activeStream !== null && cardPending);
+/** Room the waiting dock takes at the list's end. */
+const dockPad = $derived(streamDockOn ? dockHeight + 8 : 0);
 /** Status-strip chip: jumps to the waiting card when it is in this
  *  conversation, otherwise opens the follow view. */
 function openAgentStatus(): void {
@@ -1281,10 +1283,10 @@ async function loadAttachments(
 	if (failed.length) ui.setStatus(failed.join('; '));
 }
 
-/** Attach button: native multi-select file dialog. */
+/** Attach button: in-app multi-select file picker. */
 async function pickFiles(): Promise<void> {
-	const picked = await open({
-		directory: false,
+	const picked = await pathPicker.pick({
+		mode: 'open',
 		multiple: true,
 		title: t('chat.attachFiles')
 	});

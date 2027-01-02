@@ -547,8 +547,10 @@ pub enum Parked {
 pub type ApprovalMap = HashMap<String, Parked>;
 
 /// Shared state for in-flight streams, cancellation handles, and the
-/// command-approval machinery (Phase 1f).
-#[derive(Default)]
+/// command-approval machinery (Phase 1f). Clone shares the SAME maps —
+/// every field is an Arc — so a spawned engine (Phase 11b) can register
+/// turn handles the app-level stop command finds.
+#[derive(Default, Clone)]
 pub struct ChatState {
     /// provider id -> in-flight stream count
     pub(in crate::commands) inflight: Arc<Mutex<HashMap<String, u32>>>,
@@ -780,6 +782,10 @@ pub struct TurnRequest {
     /// else — no write, no command, no tool of an MCP server. It answers
     /// with a plan the user starts by leaving the mode.
     pub plan_mode: bool,
+    /// Parent task id (Phase 11b): a chain's planner/worker/reviewer turns
+    /// register under the chain task so the follow view renders the tree
+    /// and the stop cascade reaches them. Top-level turns pass None.
+    pub parent: Option<String>,
 }
 
 /// Starts one turn: books the governor slot, registers the follow-view task
@@ -816,6 +822,7 @@ pub fn start_turn(
         answer_symbols,
         ssh_targets,
         plan_mode,
+        parent,
     } = req;
     // Nothing of the command surface exists in plan mode: not the tools, not
     // the notes that speak of them.
@@ -859,7 +866,7 @@ pub fn start_turn(
         &app,
         AgentTask {
             id: channel.clone(),
-            parent: None,
+            parent,
             conversation: Some(allow_key_for_task.clone()),
             kind,
             label,
@@ -870,6 +877,8 @@ pub fn start_turn(
             tools: Vec::new(),
             findings: Vec::new(),
             audit_stages: Vec::new(),
+            assignments: Vec::new(),
+            result: None,
         },
     );
     // Held across spawn and insert: a task that fails at once on another
@@ -1153,6 +1162,14 @@ pub fn start_turn(
             }
             if plan_mode {
                 system_parts.push(PLAN_MODE_NOTE.to_string());
+            }
+            // Chain roles (Phase 11b): the planner and a worker are told
+            // what their role is and how the chain closes their turn.
+            if kind_for_mem == "plan" {
+                system_parts.push(crate::commands::orchestra::PLANNER_NOTE.to_string());
+            }
+            if kind_for_mem == "worker" {
+                system_parts.push(crate::commands::orchestra::WORKER_NOTE.to_string());
             }
             // Without this a model reads each refused write as a fault to
             // work around.
@@ -1525,6 +1542,18 @@ pub fn start_turn(
                 if plan_mode {
                     specs.retain(|spec| plan_mode_allows(&spec.name));
                 }
+                // Chain roles (Phase 11b): the planner assigns workers and
+                // keeps only the looking tools; a worker gets the working
+                // tools plus its report. Each role's retain runs AFTER its
+                // own tool is pushed, so the role tool always survives.
+                if kind_for_mem == "plan" {
+                    specs.push(crate::commands::orchestra::assign_worker_spec());
+                    specs.retain(|spec| crate::commands::orchestra::planner_allows(&spec.name));
+                }
+                if kind_for_mem == "worker" {
+                    specs.push(crate::commands::orchestra::report_result_spec());
+                    specs.retain(|spec| crate::commands::orchestra::worker_allows(&spec.name));
+                }
                 let specs = (!specs.is_empty()).then_some(specs);
                 let round_estimate = estimate_history_tokens(&history, system.as_deref());
                 emit(ChatEvent::ContextSize {
@@ -1855,6 +1884,75 @@ pub fn start_turn(
                             "{} is not available in plan mode: describe the step in the plan instead",
                             call.name
                         ))
+                    } else if kind_for_mem == "plan"
+                        && !crate::commands::orchestra::planner_allows(&call.name)
+                    {
+                        // Same gate posture as plan mode: a role's tools are
+                        // the only tools it has; a hallucinated call hits the
+                        // error as the tool result, never a tool.
+                        Err(format!(
+                            "{} is not available to the planner: assign the work with assign_worker instead",
+                            call.name
+                        ))
+                    } else if kind_for_mem == "worker"
+                        && !crate::commands::orchestra::worker_allows(&call.name)
+                    {
+                        Err(format!(
+                            "{} is not available to a chain worker",
+                            call.name
+                        ))
+                    } else if kind_for_mem == "plan"
+                        && call.name == crate::commands::orchestra::ASSIGN_WORKER_TOOL
+                    {
+                        // The planner's assignments ARE the chain's plan:
+                        // they land on the task, the engine spawns the
+                        // workers when the planner turn is done. Malformed
+                        // or over-cap calls go back to the model as the tool
+                        // result (the report_finding posture).
+                        let arguments = call.arguments.clone();
+                        let current = agents
+                            .get(&channel_for_approval)
+                            .map(|t| t.assignments.len())
+                            .unwrap_or(0);
+                        match crate::commands::orchestra::parse_assign_worker(&arguments, current)
+                        {
+                            Ok(assign) => {
+                                let ack = format!(
+                                    "worker \"{}\" assigned — it starts when you finish",
+                                    assign.title
+                                );
+                                let title = assign.title.clone();
+                                agents.update(&app_for_task, &channel_for_approval, |t| {
+                                    if t.assignments.len() < crate::commands::orchestra::MAX_CHAIN_WORKERS {
+                                        t.assignments.push(assign.clone());
+                                    }
+                                    t.detail = format!("assigned: {title}");
+                                });
+                                Ok(ack)
+                            }
+                            Err(e) => Err(e),
+                        }
+                    } else if kind_for_mem == "worker"
+                        && call.name == crate::commands::orchestra::REPORT_RESULT_TOOL
+                    {
+                        // The first report wins: a worker that calls twice
+                        // keeps its first summary, and the second call tells
+                        // it so instead of overwriting.
+                        let taken = agents
+                            .get(&channel_for_approval)
+                            .map(|t| t.result.is_some())
+                            .unwrap_or(false);
+                        match crate::commands::orchestra::parse_report_result(&call.arguments) {
+                            Ok(summary) if !taken => {
+                                agents.update(&app_for_task, &channel_for_approval, |t| {
+                                    t.result = Some(summary.clone());
+                                    t.detail = "result reported".to_string();
+                                });
+                                Ok("result recorded — finish with a short plain-text answer".to_string())
+                            }
+                            Ok(_) => Err("this worker already reported its result".to_string()),
+                            Err(e) => Err(e),
+                        }
                     } else if plan_call {
                         crate::commands::plan::parse(&call.arguments).map(|steps| {
                             let ack = crate::commands::plan::ack(&steps);

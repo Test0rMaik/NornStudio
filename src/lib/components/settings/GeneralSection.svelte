@@ -9,7 +9,7 @@ import {
 	type LanguageMode,
 	type ChatTextSize
 } from '../../stores/settings.svelte';
-import { open, save } from '@tauri-apps/plugin-dialog';
+import { pathPicker } from '../../stores/pathPicker.svelte';
 import { t } from '../../i18n';
 import { backupRead, backupWrite } from '../../ipc';
 import { missingSettings, settingsForBackup } from '../../backup';
@@ -25,7 +25,11 @@ let working = $state(false);
 
 async function backUp(): Promise<void> {
 	const day = new Date().toISOString().slice(0, 10);
-	const path = await save({ defaultPath: `norn-backup-${day}.zip`, filters: ZIP });
+	const path = await pathPicker.pick({
+		mode: 'save',
+		defaultPath: `norn-backup-${day}.zip`,
+		filters: ZIP
+	});
 	if (typeof path !== 'string') return;
 	working = true;
 	try {
@@ -44,7 +48,7 @@ async function backUp(): Promise<void> {
 /** Only adds: chats the history lacks, files and settings this computer
  *  does not have. Settings are read at start, so new ones need a reload. */
 async function addFromBackup(): Promise<void> {
-	const path = await open({ multiple: false, filters: ZIP });
+	const path = await pathPicker.pick({ mode: 'open', filters: ZIP });
 	if (typeof path !== 'string') return;
 	working = true;
 	try {

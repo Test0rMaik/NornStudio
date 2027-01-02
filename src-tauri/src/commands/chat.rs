@@ -219,6 +219,7 @@ pub async fn chat_stream(
             answer_symbols: answer_symbols.unwrap_or(true),
             ssh_targets: ssh_targets.unwrap_or(true),
             plan_mode: plan_mode.unwrap_or(false),
+            parent: None,
         },
     )?;
     Ok(())
