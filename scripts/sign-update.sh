@@ -28,32 +28,36 @@ trap 'rm -rf "$work"' EXIT
 (umask 077; printf '%s\n' "$UPDATE_SIGNING_KEY" > "$work/key")
 printf '%s' "$pub" | base64 -d > "$work/pub"
 
-# The targets the app can install in place, with the file names the
-# bundles carry (Package::target / Package::file_name in
-# src-tauri/src/commands/update.rs). The MSI is optional: the Windows job
-# builds the NSIS installer first and the MSI beside it.
+# The targets the app can install in place (Package::target in
+# src-tauri/src/commands/update.rs). Two names per package: the file as
+# the build leaves it on disk — the product name keeps its space,
+# "Norn Studio_…" — and the name the release ends up with, "Norn.Studio_…":
+# gh renames the asset when it uploads, and that is the name in the download
+# address, so the feed and the signature's file field must carry it. The MSI
+# is optional: the Windows job builds the NSIS installer first and the MSI
+# beside it.
 sign_one() {
-	target=$1 file=$2
-	[ -f "$dir/$file" ] || { echo "error: $file is missing" >&2; exit 1; }
-	comment=$(printf 'timestamp:%s\tfile:%s\tversion:%s' "$(date +%s)" "$file" "$version")
-	minisign -S -s "$work/key" -m "$dir/$file" -x "$work/sig" -t "$comment" < /dev/null > /dev/null
+	target=$1 disk=$2 asset=$3
+	[ -f "$dir/$disk" ] || { echo "error: $disk is missing" >&2; exit 1; }
+	comment=$(printf 'timestamp:%s\tfile:%s\tversion:%s' "$(date +%s)" "$asset" "$version")
+	minisign -S -s "$work/key" -m "$dir/$disk" -x "$work/sig" -t "$comment" < /dev/null > /dev/null
 	# What the app will do: verify with the built-in key, and the trusted
 	# comment must come back unchanged.
-	signed=$(minisign -V -Q -p "$work/pub" -m "$dir/$file" -x "$work/sig" 2>/dev/null) || signed=
-	[ "$signed" = "$comment" ] || { echo "error: the signature of $file is not valid in the app" >&2; exit 1; }
+	signed=$(minisign -V -Q -p "$work/pub" -m "$dir/$disk" -x "$work/sig" 2>/dev/null) || signed=
+	[ "$signed" = "$comment" ] || { echo "error: the signature of $disk is not valid in the app" >&2; exit 1; }
 	entry="\"$target\": {
       \"signature\": \"$(base64 -w0 "$work/sig")\",
-      \"url\": \"https://github.com/Test0rMaik/NornStudio/releases/download/$tag/$file\"
+      \"url\": \"https://github.com/Test0rMaik/NornStudio/releases/download/$tag/$asset\"
     }"
 	platforms="${platforms:+$platforms,}
     $entry"
 }
 
 platforms=
-sign_one linux-x86_64-appimage "Norn.Studio_${version}_amd64.AppImage"
-sign_one windows-x86_64-nsis "Norn.Studio_${version}_x64-setup.exe"
-if [ -f "$dir/Norn.Studio_${version}_x64_en-US.msi" ]; then
-	sign_one windows-x86_64-msi "Norn.Studio_${version}_x64_en-US.msi"
+sign_one linux-x86_64-appimage "Norn Studio_${version}_amd64.AppImage" "Norn.Studio_${version}_amd64.AppImage"
+sign_one windows-x86_64-nsis "Norn Studio_${version}_x64-setup.exe" "Norn.Studio_${version}_x64-setup.exe"
+if [ -f "$dir/Norn Studio_${version}_x64_en-US.msi" ]; then
+	sign_one windows-x86_64-msi "Norn Studio_${version}_x64_en-US.msi" "Norn.Studio_${version}_x64_en-US.msi"
 fi
 
 cat > "$dir/latest.json" <<JSON
