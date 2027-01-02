@@ -20,6 +20,7 @@ import {
 	type AuditPlan,
 	type WorkflowInfo
 } from '../ipc';
+import WorkerApprovalDock from '../components/WorkerApprovalDock.svelte';
 
 /** Launch form (Phase 3c): workflow + target + provider, one click away. */
 let workflows = $state<WorkflowInfo[]>([]);
@@ -303,6 +304,14 @@ function isLive(task: AgentTask): boolean {
 	return task.status === 'running' || task.status === 'waiting_approval';
 }
 
+/** Whether a node's children are hidden: the user's fold toggle wins;
+ *  otherwise finished tasks start collapsed, so old runs do not pile up
+ *  the page (the clean-up button drops them outright). */
+function isCollapsed(task: AgentTask): boolean {
+	const explicit = collapsed[task.id];
+	return explicit !== undefined ? explicit : !isLive(task);
+}
+
 /** Parent → children map for the tree (Phase 11a): chains register their
  *  tasks under a parent id and the registry carries `parent` on every task;
  *  chat turns and standalone reviews stay parentless and render as roots. */
@@ -340,7 +349,7 @@ function flatten(tasks: AgentTask[]): { task: AgentTask; depth: number }[] {
 			if (seen.has(task.id)) continue;
 			seen.add(task.id);
 			out.push({ task, depth });
-			if (collapsed[task.id] === true) continue;
+			if (isCollapsed(task)) continue;
 			const sub = childrenOf(task.id).filter((k) => ids.has(k.id));
 			if (sub.length > 0) walk(sub, depth + 1);
 		}
@@ -542,6 +551,10 @@ function fmtElapsed(startMs: number): string {
 
 	<section class="launch">
 		<h2>{t('agents.chainTitle')}</h2>
+		<!-- What the chain is for (user report 2027-01-02): the form has to
+		     say how it differs from a normal chat prompt, or it reads as a
+		     second way to do what the composer already does. -->
+		<p class="chain-what">{t('agents.chainWhat')}</p>
 		<label class="field grow">
 			<span>{t('agents.chainGoal')}</span>
 			<textarea
@@ -593,6 +606,13 @@ function fmtElapsed(startMs: number): string {
 					<option value={p.path}>{p.label}</option>
 				{/each}
 			</select>
+			{#if agents.tasks.some((x) => !isLive(x))}
+				<!-- Tidy: the finished runs stay collapsed by default; this
+				     drops them from the registry outright. -->
+				<button class="clear-finished" onclick={() => agents.clearFinished()}>
+					{t('agents.clearFinished')}
+				</button>
+			{/if}
 		</div>
 		{#if visibleGroups.length === 0}
 			<p class="empty">{t('agents.filterEmpty')}</p>
@@ -611,11 +631,11 @@ function fmtElapsed(startMs: number): string {
 							{#if childrenOf(task.id).length > 0}
 								<button
 									class="fold"
-									aria-expanded={!collapsed[task.id]}
+									aria-expanded={!isCollapsed(task)}
 									aria-label={t('agents.toggleChildren')}
-									onclick={() => (collapsed[task.id] = !collapsed[task.id])}
+									onclick={() => (collapsed[task.id] = !isCollapsed(task))}
 								>
-									{collapsed[task.id] ? '▸' : '▾'}
+									{isCollapsed(task) ? '▸' : '▾'}
 								</button>
 							{/if}
 							<span class="chip" data-status={task.status}>{t(`agents.status.${task.status}`)}</span>
@@ -678,6 +698,7 @@ function fmtElapsed(startMs: number): string {
 		{/each}
 	{/if}
 	{/if}
+	<WorkerApprovalDock />
 </div>
 
 <style>
@@ -716,6 +737,13 @@ function fmtElapsed(startMs: number): string {
 		font-size: 0.85rem;
 		opacity: 0.7;
 		margin: 0 0 0.5rem;
+	}
+	.chain-what {
+		margin: 0 0 0.6rem;
+		font-size: 0.72rem;
+		line-height: 1.5;
+		opacity: 0.75;
+		max-width: 70rem;
 	}
 	.row {
 		display: flex;
@@ -819,7 +847,19 @@ function fmtElapsed(startMs: number): string {
 	.filter-row {
 		display: flex;
 		justify-content: flex-end;
+		gap: 8px;
 		margin: 4px 0 8px;
+	}
+	.clear-finished {
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		background: var(--bg-panel);
+		color: var(--fg-muted);
+		padding: 4px 10px;
+		font-size: 12px;
+	}
+	.clear-finished:hover {
+		color: var(--fg);
 	}
 	.project-filter {
 		border: 1px solid var(--border);

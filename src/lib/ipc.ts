@@ -942,6 +942,11 @@ export function agentStopTask(id: string): Promise<void> {
 	return invoke<void>('agent_stop_task', { id });
 }
 
+/** Clean up: drop the finished tasks from the registry (the page's tidy). */
+export function agentClearFinished(): Promise<number> {
+	return invoke<number>('agent_clear_finished');
+}
+
 /** The built-in specialist review workflows (Phase 3c). */
 export function workflowList(): Promise<WorkflowInfo[]> {
 	return invoke<WorkflowInfo[]>('workflow_list');

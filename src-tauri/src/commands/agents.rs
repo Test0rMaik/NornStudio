@@ -318,6 +318,18 @@ impl AgentState {
             .map(|t| t.id.clone())
             .collect()
     }
+
+    /// Drop every finished task from the registry (the follow view's clean
+    /// up): finished children go with their finished roots, live tasks stay.
+    /// Returns how many were removed.
+    pub fn clear_finished(&self) -> usize {
+        let mut map = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        let before = map.len();
+        map.retain(|_, t| {
+            matches!(t.status, TaskStatus::Running | TaskStatus::WaitingApproval)
+        });
+        before - map.len()
+    }
 }
 
 /// Make room for ONE more task: drop finished tasks oldest-first so the map
@@ -371,6 +383,20 @@ pub(crate) fn tool_target(arguments: &str) -> String {
 #[tauri::command]
 pub fn agent_tasks_snapshot(state: tauri::State<'_, AgentState>) -> Vec<AgentTask> {
     state.snapshot()
+}
+
+/// Clean up for the follow view: remove the finished tasks so a long
+/// session's page does not pile up. Returns how many were removed.
+#[tauri::command]
+pub fn agent_clear_finished(
+    app: tauri::AppHandle,
+    agents: tauri::State<'_, AgentState>,
+) -> usize {
+    let removed = agents.clear_finished();
+    if removed > 0 {
+        agents.push(&app);
+    }
+    removed
 }
 
 /// Abort one cancellable task from the follow view: the same path as the
@@ -572,6 +598,31 @@ mod tests {
         assert_eq!(state.live_children("q"), vec!["o".to_string()]);
         assert!(state.live_children("c1").is_empty());
         assert!(state.live_children("missing").is_empty());
+    }
+
+    /// Clean up drops every finished task — finished children with their
+    /// roots — while live tasks survive.
+    #[test]
+    fn clear_finished_keeps_only_live_tasks() {
+        let state = AgentState::default();
+        {
+            let mut map = state.tasks.lock().unwrap();
+            map.insert("r".into(), task("r", 1, TaskStatus::Done));
+            let mut c = task("c", 2, TaskStatus::Stopped);
+            c.parent = Some("r".into());
+            map.insert("c".into(), c);
+            map.insert("l".into(), task("l", 3, TaskStatus::Running));
+            map.insert("w".into(), task("w", 4, TaskStatus::WaitingApproval));
+        }
+        assert_eq!(state.clear_finished(), 2);
+        let ids: Vec<String> = state
+            .snapshot()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ids, vec!["l".to_string(), "w".to_string()]);
+        // A second clean up is a no-op once nothing finished is left.
+        assert_eq!(state.clear_finished(), 0);
     }
 
     /// The tool-log target mirrors the bubble: pattern beats path, argv last.

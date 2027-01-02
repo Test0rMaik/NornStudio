@@ -15,13 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs the whole chain: a planner turn reads the workspace and splits the
   goal into worker assignments; the workers then run in parallel as child
   tasks of the chain and do the work under the usual approval cards — a
-  worker's cards surface in the chat the chain was launched from, answered
-  like any other. Every worker reports a summary when its work is done;
+  worker's cards pin to the Agents view, where the chain runs and is
+  watched, and are answered like any other. Every worker reports a summary when its work is done;
   the chain collects them into its own record. An optional reviewer turn
   reviews the combined worktree diff afterwards and its findings join the
   chain task. Stopping a chain stops its workers with it. The Agents view
   now renders the task tree: children sit indented under their parent and
-  collapse as a unit.
+  collapse as a unit; finished runs start collapsed and a "clear finished
+  runs" button tidies them out of the page.
 
 ## [0.49.0] - 2027-01-01
 

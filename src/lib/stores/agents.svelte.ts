@@ -5,7 +5,7 @@
 //! registration — the turn runner registers them server-side.
 
 import { listen } from '@tauri-apps/api/event';
-import { agentStopTask, agentTasksSnapshot, type AgentTask } from '../ipc';
+import { agentStopTask, agentTasksSnapshot, agentClearFinished, type AgentTask } from '../ipc';
 import { orphanedTurns } from '../orphans';
 
 class AgentsStore {
@@ -46,6 +46,11 @@ class AgentsStore {
 	/** Abort one task; the registry pushes the stopped state back. */
 	stop(id: string): void {
 		void agentStopTask(id).catch(() => undefined);
+	}
+
+	/** Tidy: remove the finished tasks; the registry pushes the lean tree. */
+	clearFinished(): void {
+		void agentClearFinished().catch(() => undefined);
 	}
 }
 

@@ -84,6 +84,7 @@ pub fn run() {
             commands::subscription::subscription_connect,
             commands::agents::agent_tasks_snapshot,
             commands::agents::agent_stop_task,
+            commands::agents::agent_clear_finished,
             commands::workflows::workflow_list,
             commands::workflows::workflow_start,
             commands::audit::audit_plan,

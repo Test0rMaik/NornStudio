@@ -52,10 +52,8 @@ import {
 	writeTextFile,
 	commandConfineAvailable,
 	commandConfineProject,
-	commandConfineProjectSet,
-	chatToolDecision
+	commandConfineProjectSet
 } from '../ipc';
-import { agentApprovals, type AgentApproval } from '../stores/agentApprovals.svelte';
 import { composer } from '../stores/composer.svelte';
 import { terminal } from '../stores/terminal.svelte';
 import { RUN_MARK } from '../markdown';
@@ -1026,41 +1024,9 @@ const cardPending = $derived(
 	chat.activeStream?.approval !== undefined || chat.activeStream?.question !== undefined
 );
 let dockHeight = $state(0);
-/** Chain worker approval cards for this conversation (Phase 11b). A card
- *  with no conversation (the chain launched with no chat open) shows in
- *  whichever chat is active — there is no other home for it. */
-const agentCards = $derived(
-	agentApprovals.pending.filter(
-		(c) => c.conversation === null || c.conversation === chat.active?.id
-	)
-);
-let agentDockHeight = $state(0);
 const streamDockOn = $derived(chat.activeStream !== null && cardPending);
-/** The agent dock stacks above the stream dock when both wait. */
-const agentDockBottom = $derived(streamDockOn ? dockHeight + 12 : 12);
-/** Room the waiting docks take at the list's end. */
-const dockPad = $derived(
-	(streamDockOn ? dockHeight + 8 : 0) +
-		(agentCards.length > 0 ? agentDockHeight + (streamDockOn ? 20 : 8) : 0)
-);
-/** Per-card deny reasons, keyed by approval id. */
-let denyWhys = $state<Record<string, string>>({});
-
-/** Answers a chain worker's parked approval through the same decision
- *  command as a stream card: the card clears optimistically and comes
- *  back when the answer fails to land. */
-function resolveAgentApproval(
-	card: AgentApproval,
-	decision: 'allow' | 'always' | 'deny',
-	reason = ''
-): void {
-	agentApprovals.remove(card.id);
-	void chatToolDecision(card.id, decision, reason).catch(() => agentApprovals.restore(card));
-	if (decision === 'always' && card.forFolder) {
-		if (card.class === 'write') chat.writeAccess = true;
-		else chat.commandAccess = true;
-	}
-}
+/** Room the waiting dock takes at the list's end. */
+const dockPad = $derived(streamDockOn ? dockHeight + 8 : 0);
 /** Status-strip chip: jumps to the waiting card when it is in this
  *  conversation, otherwise opens the follow view. */
 function openAgentStatus(): void {
@@ -2382,90 +2348,6 @@ function newChat(): void {
 							<p class="question-hint">{t('chat.questionHint')}</p>
 						</div>
 					{/if}
-			</div>
-		{/if}
-		{#if agentCards.length > 0}
-			<!-- Chain worker approvals (Phase 11b): the worker turns of a
-			     chain park on normal approval cards, but their events
-			     travel on the worker's own channel — this dock surfaces
-			     them in the launching conversation, and the answer goes
-			     through the same decision command as the stream card. It
-			     stacks above the stream dock when both wait. -->
-			<div
-				class="pending-dock"
-				bind:clientHeight={agentDockHeight}
-				style:bottom="{agentDockBottom}px"
-			>
-				{#each agentCards as card (card.id)}
-					<div class="approval-card">
-						<p class="approval-title">
-							{t('agents.workerApproval')} — {card.workerLabel}
-						</p>
-						{#if card.class === 'write'}
-							<div class="approval-argv">
-								<span class="approval-arg">{card.target}</span>
-							</div>
-							{#if card.sensitive}
-								<p class="approval-note">{t('chat.approvalSensitiveNote')}</p>
-							{/if}
-							{#if card.diff?.text}
-								<DiffText diff={card.diff} />
-							{/if}
-						{:else if card.class === 'command'}
-							<!-- One quoted line per argument, exactly as the
-							     stream card: boundaries stay visible. -->
-							<div class="approval-argv">
-								<span class="approval-arg">{commandLine(card.argv)}</span>
-							</div>
-						{:else}
-							<div class="approval-argv">
-								<span class="approval-arg">{card.target}</span>
-							</div>
-						{/if}
-						{#if card.class === 'write' || card.class === 'command'}
-							<p class="approval-cwd">{card.cwd}</p>
-						{/if}
-						<div class="approval-actions">
-							<button
-								class="approval-run"
-								onclick={() => resolveAgentApproval(card, 'allow')}
-							>
-								{t(card.class === 'write' ? 'chat.approvalWrite' : 'chat.approvalRun')}
-							</button>
-							{#if card.always}
-								<button onclick={() => resolveAgentApproval(card, 'always')}>
-									{#if card.grantKind}
-										{t(GRANT_LABELS[card.grantKind] ?? 'chat.approvalAlways').replace(
-											'{host}',
-											card.grantTarget ?? ''
-										)}
-									{:else}
-										{t(
-											card.class === 'write'
-												? 'chat.approvalAlwaysWrite'
-												: card.forFolder
-													? 'chat.approvalAlwaysCommands'
-													: 'chat.approvalAlways'
-										)}
-									{/if}
-								</button>
-							{/if}
-							<button
-								class="approval-deny"
-								onclick={() => resolveAgentApproval(card, 'deny', denyWhys[card.id] ?? '')}
-							>
-								{t('chat.approvalDeny')}
-							</button>
-							<input
-								class="approval-why"
-								bind:value={denyWhys[card.id]}
-								placeholder={t('chat.approvalWhy')}
-								aria-label={t('chat.approvalWhy')}
-								maxlength="500"
-							/>
-						</div>
-					</div>
-				{/each}
 			</div>
 		{/if}
 		</div>

@@ -925,8 +925,11 @@ the workers run in parallel on the workspace and report structured
 results; an optional reviewer turn reviews the combined worktree diff.
 Decisions (user, 2027-01-02): launch from the AgentsView form with
 prompts living Rust-side (the 3c posture — the UI cannot widen what a
-chain does); worker approvals surface as cards in the launching
-conversation's chat; workers run in parallel, the per-provider governor
+chain does); worker approvals surface as cards in a dock pinned to the
+Agents view — first routed to the launching conversation's chat, which
+the user rejected as illogical on 2027-01-02 (the chain lives and is
+watched in Agents; answering it must not mean jumping views); workers
+run in parallel, the per-provider governor
 queues the over-cap ones exactly like today's turns.
 
 Reuse (do not rebuild): `start_turn` is the single turn entry point;
@@ -942,7 +945,11 @@ assignments are the executable plan.
       (worklist over `AgentState::live_children`; children best-effort,
       the requested task itself still errors when unknown/uncancellable)
 - [x] AgentsView renders the tree: children indented under their parent,
-      collapsible; the flat per-conversation grouping stays
+      collapsible; the flat per-conversation grouping stays. Finished runs
+      start collapsed (old chains do not pile the page), and a
+      "clear finished runs" button drops them from the registry outright
+      (`agent_clear_finished`; the registry's 100-task cap stays as the
+      backstop)
 - [x] The wire/TS `AgentTask` types carry `parent` (verify both ends) —
       both ends already carried it; no wire change
 
@@ -992,7 +999,7 @@ assignments are the executable plan.
       servers, per-tool "always" per conversation)
 - [x] Multi-agent orchestration (planner → workers → reviewer chains)
       (0.50.0: Phase 11 — AgentsView launch, parallel workers, approval
-      cards routed to the launching chat, optional reviewer)
+      cards in the Agents view, optional reviewer)
 - [ ] Codebase RAG / semantic search over open projects
 - [ ] Local model lifecycle management (download, serve, monitor via Ollama/llama.cpp APIs)
 - [ ] External module distribution: install from folder/git repo/registry, signature
