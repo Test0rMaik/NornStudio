@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows the version that is actually running. If the rename fails the
   restart still runs from the replaced file under its old name — the new
   version is in it either way.
+- A restarted AppImage that fails to start — a broken mount, a missing
+  runtime library — now leaves its error output in `logs/restart.log`
+  next to the file instead of vanishing with the restart's `/dev/null`
+  stderr; previously such a failure left no trace at all. The file is
+  recreated on every update, and the restart falls back to `/dev/null`
+  when it cannot be written.
 
 ## [0.50.4] - 2027-01-02
 

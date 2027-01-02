@@ -485,6 +485,33 @@ fn restart(app: &AppHandle, package: Package, version: &str) -> Result<(), Strin
     if let Err(e) = std::fs::File::open(&target).and_then(|f| f.sync_all()) {
         eprintln!("[update] sync: {e}");
     }
+    // The restarted copy's stderr lands in a file next to the AppImage, so
+    // a start-up failure that never reaches the app's own log — a broken
+    // squashfs mount, a missing runtime library, the runtime printing an
+    // error — still leaves a trace. Fresh per update; /dev/null when the
+    // file cannot be opened.
+    let log_path = target
+        .parent()
+        .map(|dir| dir.join("logs").join("restart.log"));
+    let stderr = match &log_path {
+        Some(path) => {
+            let file = std::fs::create_dir_all(path.parent().unwrap_or(path)).and_then(|_| {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(path)
+            });
+            match file {
+                Ok(file) => std::process::Stdio::from(file),
+                Err(e) => {
+                    eprintln!("[update] restart log {}: {e}", path.display());
+                    std::process::Stdio::null()
+                }
+            }
+        }
+        None => std::process::Stdio::null(),
+    };
     // Waits until this copy has ended, then takes its place.
     const START: &str = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; exec "$2""#;
     std::process::Command::new("sh")
@@ -493,7 +520,7 @@ fn restart(app: &AppHandle, package: Package, version: &str) -> Result<(), Strin
         .current_dir(target.parent().unwrap_or(std::path::Path::new("/")))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(stderr)
         .spawn()
         .map_err(|e| {
             eprintln!("[update] restart: {e}");
