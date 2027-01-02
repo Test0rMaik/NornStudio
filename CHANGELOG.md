@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.50.2] - 2027-01-03
+
+### Fixed
+
+- Linux (X11): the taskbar button no longer stays highlighted as if a
+  notification were unread. `requestUserAttention` raises GTK's urgency
+  hint, which nothing ever cleared — after an answer finished while the
+  window was in the background the highlight stayed until logout. The
+  hint is now cleared whenever the window becomes focused again.
+
 ## [0.50.1] - 2027-01-03
 
 ### Fixed
@@ -19,8 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   project-folder write marking, MCP server removal, source-control
   discard and merge abort, the update install, and the window-close
   guard. No `window.confirm` call remains.
-
-## [Unreleased]
 
 ## [0.50.0] - 2027-01-02
 
