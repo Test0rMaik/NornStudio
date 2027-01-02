@@ -7,6 +7,8 @@ your code: chat turns can read and write files in an open workspace, search
 and fetch the web, run shell commands behind per-command approval, and draw
 on reusable skills and instruction rules.
 
+![Norn Studio: explorer tree on the left, a chat turn with its tool lines and a finished answer in the middle](assets/screenshots/studio.png)
+
 Built with [Tauri 2](https://tauri.app) (Rust) and
 [SvelteKit 3](https://svelte.dev) (Svelte 5, strict TypeScript). One binary,
 one start: the Rust backend and the UI load together; every feature ships as
@@ -15,96 +17,76 @@ Settings → Modules.
 
 ## What's in it
 
-- **Provider registry & chat** — per-conversation provider/model selection,
-  streaming answers, a live slot/throughput strip, per-conversation context
-  windows probed from local servers, and auto-compaction that keeps long
+### Chat & models
+
+- **Provider registry** — per-conversation provider/model selection; local AI
+  tools (Ollama, llama.cpp, LM Studio, ComfyUI, Imagination Studio) are
+  discovered and probed on the machine and registered hosts, and become
+  providers in one click. The model picker knows which servers answer: a
+  model of a silent server is greyed out and cannot be picked.
+- **Context guard** — a live slot/throughput strip, per-conversation context
+  windows probed from the local servers, and auto-compaction that keeps long
   conversations inside the window.
-- **Workspace file tools** — with a folder open, the model can list, read and
-  write files through a tool loop; every change shows up live in the explorer
-  tree. Writes are guarded against clobbering external edits, and the model
-  changes single passages of a file (`edit_file`) instead of writing it whole.
-- **Change review & summary rail** — every write is journaled with a kept
-  backup, so the change review can show its diff and take it back; the
-  projects page carries a summary rail on the right: the changes of each
-  project with their undo, the files the model created, the workspace's
-  folders, the rule sources and memory docs that steer it, and its write,
-  command and auto-approve state.
-- **Terminal & web preview** — a panel below the chat shows the output of the
-  commands the model runs and stops programs it leaves running; a panel
-  beside the chat drives a real browser in a desktop or phone view, which the
-  model reads, clicks, types through and screenshots.
+- **Approval & decision cards** — every command waits for an explicit
+  approval card (or a per-conversation auto-approve toggle); the model can
+  park a turn on an option card and ask a real question; messages typed
+  while a turn runs queue up and go out when it ends.
+- **Skills & rules** — Markdown skill documents invoked in chat with `/name`;
+  three instruction scopes injected into every turn (the global
+  `~/.agents/AGENTS.md`, the open project's `AGENTS.md` / `NORN.md`, and
+  per-provider instructions).
+- **Checkpoints & memory** — up to ten rewind snapshots per conversation,
+  taken before every auto-compaction, and an optional per-conversation
+  memory doc.
+
+### Working on code
+
+- **Workspace file tools** — with a folder open, the model lists, reads and
+  writes files through a tool loop; it changes single passages
+  (`edit_file`) instead of writing whole files, and every change shows up
+  live in the explorer tree.
+- **Change review & undo** — every write is journaled with a kept backup, so
+  the review pane shows its diff and takes it back.
+- **Editor & source control** — CodeMirror 6 with syntax highlighting for
+  eleven languages in both themes; a GitHub-style SCM pane (stage, commit,
+  diff, branch switch, pull/push) and a repository page with the commit
+  graph and the origin repo's open pull requests and issues. GitHub
+  credentials live in the same vault as provider keys and never leave the
+  machine.
+- **Project workspaces** — register folders as projects; each keeps its own
+  chats, tabs, default model and last view. Chat tabs stream in parallel,
+  reorder by drag, and close with middle-click.
+- **In-app picker** — folder and file choices happen in an in-app dialog
+  (path bar, folder browser, name field) instead of the native one, so
+  choosing works the same on every Linux machine.
+
+![The in-app folder picker: path bar, folder browser, and the Open here / Cancel buttons](assets/screenshots/picker.png)
+
+### Agents
+
+- **Agent chains** — one launch runs the goal as a team: a planner reads the
+  workspace and splits it into parallel workers under the usual approval
+  cards, and an optional reviewer checks the combined diff. The Agents view
+  renders the task tree and its approvals.
+- **Follow view & audits** — the live task tree (conversation → task → tool
+  steps, per-task stop), specialist review workflows, and a stack-aware
+  audit pipeline whose findings open in the editor at the line.
+
+### Tools & reach
+
+- **Terminal & web preview** — a panel shows the output of the commands the
+  model runs; a panel beside the chat drives a real browser in a desktop or
+  phone view, which the model reads, clicks, types through and screenshots.
 - **MCP servers** — tools of outside MCP servers (program or HTTP address)
   join the tool loop; every call asks first, "always" holds for one tool in
   one conversation.
-- **Local AI tools discovery** — scans the machine (and registered hosts) for
-  Ollama, llama.cpp, LM Studio, ComfyUI and Imagination Studio endpoints,
-  probes their capabilities, registers text servers as providers in one
-  click, and tells every chat turn which endpoints are connected — including
-  a `generate_image` tool that renders images on the connected ComfyUI
-  server — checkpoints plus five verified diffusion families (ming/qwen
-  with native transparency, z-image, flux3-klein, moss) — and returns the
-  saved file's path.
-- **Web access** — `web_search` and `web_fetch` tools behind a strict
-  outbound guard: http/https only, no embedded credentials, every DNS answer
-  checked against loopback/private/link-local/metadata/reserved space, the
-  chosen address pinned on the connection, redirects re-guarded hop by hop.
-  Citation chips under answers open through the same guard.
-- **Command tooling** — the model can propose shell commands; each one waits
-  for your explicit approval in a card before it runs, or a per-conversation
-  "auto-approve" toggle skips the cards (it covers file writes too; without
-  it, writes ask).
-- **Decision cards & mid-turn queue** — the model can park a turn on an
-  option card (`ask_user`: topic, radio options with one-line descriptions,
-  free-text line), and messages typed while a turn runs queue up (badge +
-  provisional bubbles) and go out when the turn ends. During a turn the
-  latest tool call stays visible as one line, full log one click away.
-- **Skills** — Markdown skill documents from registered sources, delivered to
-  any model and invocable in chat with `/name`.
-- **Rules** — three instruction scopes injected into every turn: the global
-  agent rules at `~/.agents/AGENTS.md`, the open project's `AGENTS.md` /
-  `NORN.md`, and per-provider instructions. The Rules page lists every
-  source with its size and read state, opens or creates the files, and the
-  chat strip carries the per-scope toggles.
-- **Agents & audits** — a follow view with the live task tree (conversation →
-  task → tool steps, per-task stop), specialist review workflows, and a
-  stack-aware audit pipeline: detected toolchains become fixed-argv stages
-  whose findings open in the editor at the line.
-- **Checkpoints & memory** — up to ten rewind snapshots per conversation
-  (taken before every auto-compaction), and an optional per-conversation
-  memory doc injected into turns after rules and skills.
-- **Project workspaces** — register folders as projects; each keeps its own
-  chats, tabs, default provider/model and last view. Chat tabs stream in
-  parallel, reorder by drag, and close with middle-click. The Projects page
-  shows every project as a tree with its sessions, and opens the summary
-  rail beside it.
-- **Code editor** — CodeMirror 6 with syntax highlighting for JS/TS, Rust,
-  Python, Markdown, YAML, CSS, HTML/XML, SQL, C/C++ and shell scripts in
-  both themes, plus save, wrap and open-at-line.
-- **Source control** — a GitHub-style SCM pane (stage/unstage, commit,
-  diff viewer, branch switcher, pull/push) and a Repository page: the commit
-  graph with lanes and merge curves, plus the origin repo's open pull
-  requests and issues with inline comments. GitHub credentials live in the
-  same vault as provider keys and never leave the machine.
-
-## Status
-
-Version 0.35.0 — Phases 0 through 5 complete (skeleton, provider registry &
-chat, local tools discovery, skills, web access, rules, command tooling,
-source control, GitHub integration, commit graph, the agent follow view with
-its audit pipeline, conversation checkpoints and memory docs, project
-workspaces with parallel chat turns, and the Rules page over the shared
-global rules file), plus the full specialist-review follow-up batches, the
-0.30.x agent-UX batch (decision cards, mid-turn message queue, ComfyUI image
-generation, raised tool-round ceiling), the 0.31.0 batch (targeted file
-edits with change review and undo, the project summary rail, terminal and
-web preview panels, MCP server tools, and programs started straight from
-chat), the 0.32.0 settings rework, the 0.33.0 fixed work base, the
-0.34.0 context guard (auto-probed provider windows, a per-conversation wire
-window, and overflow defence that survives its own pauses), and the
-0.35.0 turn-fidelity batch (a calibrated live context estimate that anchors
-on the provider's real token counts, and a no-tool-use flag with a
-bounded fabrication-guard nudge). See
-[ROADMAP.md](ROADMAP.md) for the plan and progress.
+- **Web access behind a strict guard** — `web_search` and `web_fetch` with
+  http/https only, every DNS answer checked against private/link-local/
+  metadata space, the chosen address pinned on the connection, redirects
+  re-guarded hop by hop.
+- **Image generation** — a `generate_image` tool renders images on the
+  connected ComfyUI server across five verified diffusion families and
+  returns the saved file's path.
 
 ## Development
 
