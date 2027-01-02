@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.5] - 2027-01-02
+
+### Changed
+
+- An AppImage update now renames the installed file to the new version's
+  release name (for example `Norn.Studio_0.50.5_amd64.AppImage`) instead
+  of keeping the name the file was installed with, so the install folder
+  shows the version that is actually running. If the rename fails the
+  restart still runs from the replaced file under its old name — the new
+  version is in it either way.
+
 ## [0.50.4] - 2027-01-02
 
 ### Fixed

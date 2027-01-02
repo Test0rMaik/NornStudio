@@ -449,7 +449,7 @@ async fn run_install(app: &AppHandle, package: Package, cancel: Arc<Notify>) -> 
     tokio::task::spawn_blocking(move || {
         update.install(&bytes).map_err(|e| failed("install", e))?;
         #[cfg(target_os = "linux")]
-        restart(&handle)?;
+        restart(&handle, package, &update.version)?;
         Ok(())
     })
     .await
@@ -458,20 +458,39 @@ async fn run_install(app: &AppHandle, package: Package, cancel: Arc<Notify>) -> 
 
 /// Ends this copy and starts the replaced AppImage once the process is
 /// gone: a second one started too early would only bring the old window to
-/// the front. The plugin does not wait until the new file is on the disk.
+/// the front. The replaced file is renamed to the release name of `version`
+/// first — an in-place install keeps the name the file was installed with,
+/// which hides which version is really on disk. A rename that fails is not
+/// fatal: the replaced file still holds the new version, so the restart
+/// falls back to it under the old name. The plugin does not wait until the
+/// new file is on the disk.
 #[cfg(target_os = "linux")]
-fn restart(app: &AppHandle) -> Result<(), String> {
-    let file = replaceable_appimage(app).ok_or("restart")?;
+fn restart(app: &AppHandle, package: Package, version: &str) -> Result<(), String> {
+    let installed = replaceable_appimage(app).ok_or("restart")?;
+    // An in-place install keeps the file's old name; give it the release
+    // name of `version` so the folder shows the version that is running.
+    let candidate = installed.with_file_name(package.file_name(version));
+    let target = if candidate == installed {
+        installed
+    } else {
+        match std::fs::rename(&installed, &candidate) {
+            Ok(()) => candidate,
+            Err(e) => {
+                eprintln!("[update] rename: {e}");
+                installed
+            }
+        }
+    };
     // The plugin does not wait until the new file is on the disk.
-    if let Err(e) = std::fs::File::open(&file).and_then(|f| f.sync_all()) {
+    if let Err(e) = std::fs::File::open(&target).and_then(|f| f.sync_all()) {
         eprintln!("[update] sync: {e}");
     }
     // Waits until this copy has ended, then takes its place.
     const START: &str = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; exec "$2""#;
     std::process::Command::new("sh")
         .args(["-c", START, "sh", &std::process::id().to_string()])
-        .arg(&file)
-        .current_dir(file.parent().unwrap_or(std::path::Path::new("/")))
+        .arg(&target)
+        .current_dir(target.parent().unwrap_or(std::path::Path::new("/")))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
