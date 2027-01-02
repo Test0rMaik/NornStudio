@@ -1007,6 +1007,8 @@ pub async fn audit_start(
             tools: Vec::new(),
             findings: Vec::new(),
             audit_stages: Vec::new(),
+            assignments: Vec::new(),
+            result: None,
         },
     );
 
@@ -1148,6 +1150,7 @@ pub async fn audit_start(
                         answer_symbols: true,
                         ssh_targets: false,
                         plan_mode: false,
+                        parent: None,
                     },
                 ) {
                     close_stage(
@@ -1459,6 +1462,8 @@ mod tests {
             started_ms: 0,
             tools: Vec::new(),
             findings: Vec::new(),
+            assignments: Vec::new(),
+            result: None,
             audit_stages: vec![AuditStage {
                 id: "cargo-clippy".into(),
                 label: "cargo clippy".into(),
@@ -1503,6 +1508,8 @@ mod tests {
             started_ms: 0,
             tools: Vec::new(),
             findings: Vec::new(),
+            assignments: Vec::new(),
+            result: None,
             audit_stages: stages,
         }
     }

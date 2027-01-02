@@ -88,6 +88,7 @@ pub fn run() {
             commands::workflows::workflow_start,
             commands::audit::audit_plan,
             commands::audit::audit_start,
+            commands::orchestra::orchestra_start,
             commands::chat::chat_stream,
             commands::checkpoints::checkpoint_list,
             commands::checkpoints::checkpoint_create,

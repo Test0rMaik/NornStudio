@@ -26,6 +26,7 @@ pub mod keys;
 pub mod lifecycle;
 pub mod mcp;
 pub mod memory;
+pub mod orchestra;
 pub mod plan;
 pub mod preview;
 pub mod projects;

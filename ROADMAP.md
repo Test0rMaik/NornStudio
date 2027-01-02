@@ -917,11 +917,82 @@ wire guess vs post-turn server calibration) oscillating around every turn.
       a bounded fabrication-guard nudge (cap 1) holds such a turn once and
       demands the real work or an explicit no-tool statement.
 
+## Phase 11 — Agent chains: multi-agent orchestration (0.50.0)
+
+The first open Long-Term Vision item. A user-launched chain: a planner
+turn reads the workspace and assigns workers through a validated tool;
+the workers run in parallel on the workspace and report structured
+results; an optional reviewer turn reviews the combined worktree diff.
+Decisions (user, 2027-01-02): launch from the AgentsView form with
+prompts living Rust-side (the 3c posture — the UI cannot widen what a
+chain does); worker approvals surface as cards in the launching
+conversation's chat; workers run in parallel, the per-provider governor
+queues the over-cap ones exactly like today's turns.
+
+Reuse (do not rebuild): `start_turn` is the single turn entry point;
+`AgentTask.parent` is wired end to end but never set — chains are its
+first user; the audit chain is the precedent for child turns + copying
+findings into a parent; the `report_finding` schema-validated tool
+pattern shapes `assign_worker` / `report_result`. The existing
+`update_plan` tool and plan mode stay display-only; the planner's
+assignments are the executable plan.
+
+### 11a — Task tree
+- [x] `agent_stop_task` cascades: stopping a task stops every live child
+      (worklist over `AgentState::live_children`; children best-effort,
+      the requested task itself still errors when unknown/uncancellable)
+- [x] AgentsView renders the tree: children indented under their parent,
+      collapsible; the flat per-conversation grouping stays
+- [x] The wire/TS `AgentTask` types carry `parent` (verify both ends) —
+      both ends already carried it; no wire change
+
+### 11b — Orchestration engine
+- [x] `commands/orchestra.rs`: a chain parent task (kind `chain`,
+      engine-registered like the audit parent) with a cooperative stop
+      (no join handle — `agent_stop_task` parks it and cascades; the
+      engine checks the chain's status before every spawn and on every
+      poll)
+- [x] `assign_worker {title, instructions}` tool — planner turns only,
+      schema-validated, capped at 8 workers, collected on the planner
+      task (`AgentTask.assignments`)
+- [x] Planner turn (kind `plan`): read/search/web tools + `assign_worker`,
+      Rust-side prompt + the user's goal text; role gates on both the
+      spec and the dispatch (a hallucinated write hits the tool error)
+- [x] Worker turns (kind `worker`, parent = chain task): file/search/web/
+      exec tools + `report_result {summary}`; conversation = the launching
+      conversation so approvals and grouping land there
+- [x] Approval routing: `stores/agentApprovals.svelte.ts` subscribes to
+      each live worker's own channel and re-surfaces its cards in the
+      launching conversation's chat tab; the answer goes through the
+      existing `chat_tool_decision` (channel-agnostic by id)
+- [x] Engine: poll the planner to terminal → spawn the assigned workers
+      in parallel → poll them to terminal → collect results into the
+      chain task (`AgentTask.result`, rendered on the task card)
+- [x] `report_result {summary}` tool — worker turns only, capped, the
+      first report per worker wins
+
+### 11c — Reviewer chain
+- [x] Optional reviewer turn on the combined worktree diff (reuse the 3c
+      review workflows via `review_material`/`review_message`/`fit_material`),
+      a child of the chain task, findings copied onto the chain task
+
+### 11d — Ship gate
+- [x] i18n en/de (chain form + worker approval card)
+- [x] Gates: cargo check + clippy -D warnings + cargo audit, npm audit —
+      all green (507 Rust tests, 122 frontend tests, 0 npm vulns)
+- [x] Security + correctness review pass (global rule §5/§7) — inline,
+      the 2f posture; no criticals or warnings (see the session report);
+      one gap found and fixed in the pass: the collected chain/worker
+      results were not rendered on the task card
+- [x] CHANGELOG + version bump 0.50.0 (all version fields incl. locks)
+
 ## Long-Term Vision (post-MVP)
 
 - [x] MCP (Model Context Protocol) client support (0.31.0: program and HTTP
       servers, per-tool "always" per conversation)
-- [ ] Multi-agent orchestration (planner → workers → reviewer chains)
+- [x] Multi-agent orchestration (planner → workers → reviewer chains)
+      (0.50.0: Phase 11 — AgentsView launch, parallel workers, approval
+      cards routed to the launching chat, optional reviewer)
 - [ ] Codebase RAG / semantic search over open projects
 - [ ] Local model lifecycle management (download, serve, monitor via Ollama/llama.cpp APIs)
 - [ ] External module distribution: install from folder/git repo/registry, signature

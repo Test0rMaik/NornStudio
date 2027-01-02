@@ -741,8 +741,17 @@ export interface WorkflowInfo {
 	description: string;
 }
 
+/** One worker assignment a chain planner made through `assign_worker`
+ *  (Phase 11b); only a chain's planner task carries assignments. */
+export interface WorkerAssignment {
+	title: string;
+	instructions: string;
+}
+
 /** One agent task: a chat turn today, a workflow run from Phase 3c on. The
- *  registry pushes the WHOLE list as `agent://tasks` on every change. */
+ *  registry pushes the WHOLE list as `agent://tasks` on every change.
+ *  Phase 11b: chain tasks parent their planner/worker/reviewer turns
+ *  through `parent`, so the follow view renders the tree. */
 export interface AgentTask {
 	id: string;
 	parent: string | null;
@@ -760,6 +769,11 @@ export interface AgentTask {
 	findings: AgentFinding[];
 	/** Audit pipeline stages (Phase 3d); empty outside audit runs. */
 	audit_stages: AuditStage[];
+	/** Worker assignments (Phase 11b); empty outside chain planners. */
+	assignments: WorkerAssignment[];
+	/** The `report_result` summary a chain worker reported (Phase 11b);
+	 *  `null` everywhere else. */
+	result: string | null;
 }
 
 /** One stage of an audit run (Phase 3d): a fixed-argv tool, a chained
@@ -952,6 +966,27 @@ export function workflowStart(args: {
 		workspaceRoot: args.workspaceRoot,
 		config: args.config,
 		conversation: args.conversation
+	});
+}
+
+/** Starts one agent chain (Phase 11b): a planner turn assigns workers
+ *  through `assign_worker`, the workers run in parallel as child tasks,
+ *  and the optional reviewer turn reviews the combined worktree diff. */
+export function orchestraStart(args: {
+	channel: string;
+	workspaceRoot: string;
+	goal: string;
+	config: ProviderConfig;
+	conversation: string | null;
+	reviewerWorkflow: string | null;
+}): Promise<void> {
+	return invoke<void>('orchestra_start', {
+		channel: args.channel,
+		workspaceRoot: args.workspaceRoot,
+		goal: args.goal,
+		config: args.config,
+		conversation: args.conversation,
+		reviewerWorkflow: args.reviewerWorkflow
 	});
 }
 

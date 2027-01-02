@@ -13,6 +13,7 @@ import { isAbsolutePath, joinPath } from '../paths';
 import {
 	auditPlan,
 	auditStart,
+	orchestraStart,
 	workflowList,
 	workflowStart,
 	type AgentTask,
@@ -29,6 +30,14 @@ let providerId = $state('');
 let launchError = $state<string | null>(null);
 let launching = $state(false);
 
+/** Chain launch form (Phase 11b): goal + optional reviewer + provider. */
+let chainGoal = $state('');
+let chainReviewer = $state(false);
+let chainReviewerId = $state('');
+let chainProviderId = $state('');
+let chainError = $state<string | null>(null);
+let launchingChain = $state(false);
+
 onMount(() => {
 	// The provider list loads from ChatView only; the Agents view can be the
 	// first surface opened, so init it here too (idempotent via `loaded`).
@@ -37,11 +46,13 @@ onMount(() => {
 		.then((list) => {
 			workflows = list;
 			if (workflowId === '' && list.length > 0) workflowId = list[0].id;
+			if (chainReviewerId === '' && list.length > 0) chainReviewerId = list[0].id;
 		})
 		.catch(() => undefined);
 	if (providerId === '') {
 		providerId = chat.activeProvider?.id ?? chat.providers[0]?.id ?? '';
 		reviewProviderId = providerId;
+		chainProviderId = providerId;
 	}
 });
 
@@ -75,6 +86,46 @@ function startRun(): void {
 		})
 		.finally(() => {
 			launching = false;
+		});
+}
+
+/** Launches an agent chain (Phase 11b). The worker approval cards route to
+ *  the active conversation — the same one the chain tasks group under. */
+function startChain(): void {
+	chainError = null;
+	const goal = chainGoal.trim();
+	if (goal === '') {
+		chainError = t('agents.chainNeedGoal');
+		return;
+	}
+	const p = chat.providers.find((x) => x.id === chainProviderId);
+	if (!p) {
+		chainError = t('agents.needProvider');
+		return;
+	}
+	if (!ui.workspacePath) {
+		chainError = t('agents.needWorkspace');
+		return;
+	}
+	const model =
+		chat.activeProvider?.id === p.id && chat.activeModel ? chat.activeModel : p.model;
+	launchingChain = true;
+	void orchestraStart({
+		channel: crypto.randomUUID(),
+		workspaceRoot: ui.workspacePath,
+		goal,
+		config: { ...p, model },
+		conversation: chat.active?.id ?? null,
+		reviewerWorkflow: chainReviewer ? chainReviewerId : null
+	})
+		.then(() => {
+			chainGoal = '';
+		})
+		.catch((err: unknown) => {
+			chainError = String(err);
+		})
+		.finally(() => {
+			launchingChain = false;
 		});
 }
 
@@ -245,6 +296,55 @@ $effect(() => {
 
 function isLive(task: AgentTask): boolean {
 	return task.status === 'running' || task.status === 'waiting_approval';
+}
+
+/** Parent → children map for the tree (Phase 11a): chains register their
+ *  tasks under a parent id and the registry carries `parent` on every task;
+ *  chat turns and standalone reviews stay parentless and render as roots. */
+const kids = $derived.by(() => {
+	const map = new Map<string, AgentTask[]>();
+	for (const task of agents.tasks) {
+		if (task.parent === null) continue;
+		let list = map.get(task.parent);
+		if (!list) {
+			list = [];
+			map.set(task.parent, list);
+		}
+		list.push(task);
+	}
+	return map;
+});
+function childrenOf(id: string): AgentTask[] {
+	return kids.get(id) ?? [];
+}
+
+/** Collapsed tree nodes; everything opens by default. */
+let collapsed = $state<Record<string, boolean>>({});
+
+/** One group's tasks as a flat render list: a task whose parent is in the
+ *  same set renders under its parent with one indent step, a parentless
+ *  task (or one whose parent was evicted) renders as a root. Children of a
+ *  collapsed node are skipped. The seen-set makes a pathological cycle —
+ *  impossible through the registry, but cheap to defend — render once. */
+function flatten(tasks: AgentTask[]): { task: AgentTask; depth: number }[] {
+	const ids = new Set(tasks.map((x) => x.id));
+	const seen = new Set<string>();
+	const out: { task: AgentTask; depth: number }[] = [];
+	const walk = (list: AgentTask[], depth: number): void => {
+		for (const task of list) {
+			if (seen.has(task.id)) continue;
+			seen.add(task.id);
+			out.push({ task, depth });
+			if (collapsed[task.id] === true) continue;
+			const sub = childrenOf(task.id).filter((k) => ids.has(k.id));
+			if (sub.length > 0) walk(sub, depth + 1);
+		}
+	};
+	walk(
+		tasks.filter((x) => x.parent === null || !ids.has(x.parent)),
+		0
+	);
+	return out;
 }
 
 /** Seconds / minutes-seconds; only shown for live tasks (finished ones
@@ -435,6 +535,48 @@ function fmtElapsed(startMs: number): string {
 		{/if}
 	</section>
 
+	<section class="launch">
+		<h2>{t('agents.chainTitle')}</h2>
+		<label class="field grow">
+			<span>{t('agents.chainGoal')}</span>
+			<textarea
+				rows="3"
+				bind:value={chainGoal}
+				placeholder={t('agents.chainGoalPlaceholder')}
+			></textarea>
+		</label>
+		<div class="row">
+			<label class="check">
+				<input type="checkbox" bind:checked={chainReviewer} />
+				<span>{t('agents.chainReview')}</span>
+			</label>
+			{#if chainReviewer}
+				<label class="field">
+					<span>{t('agents.workflow')}</span>
+					<select bind:value={chainReviewerId}>
+						{#each workflows as w (w.id)}
+							<option value={w.id}>{w.name}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+			<label class="field">
+				<span>{t('agents.provider')}</span>
+				<select bind:value={chainProviderId}>
+					{#each chat.providers as p (p.id)}
+						<option value={p.id}>{p.name}</option>
+					{/each}
+				</select>
+			</label>
+			<button class="run" disabled={launchingChain} onclick={startChain}>
+				{t('agents.chainRun')}
+			</button>
+		</div>
+		{#if chainError}
+			<p class="launch-error">{chainError}</p>
+		{/if}
+	</section>
+
 	{#if agents.tasks.length === 0}
 		<p class="empty">{t('agents.noTasks')}</p>
 	{:else}
@@ -453,9 +595,24 @@ function fmtElapsed(startMs: number): string {
 		{#each visibleGroups as group (group.key)}
 			<section class="group">
 				<h2 title={group.key}>{group.label}</h2>
-				{#each group.tasks as task (task.id)}
-					<article class="task" data-live={isLive(task)}>
+				{#each flatten(group.tasks) as node (node.task.id)}
+					{@const task = node.task}
+					<article
+						class="task"
+						data-live={isLive(task)}
+						style={node.depth > 0 ? `margin-left: ${node.depth * 1.1}rem` : ''}
+					>
 						<header>
+							{#if childrenOf(task.id).length > 0}
+								<button
+									class="fold"
+									aria-expanded={!collapsed[task.id]}
+									aria-label={t('agents.toggleChildren')}
+									onclick={() => (collapsed[task.id] = !collapsed[task.id])}
+								>
+									{collapsed[task.id] ? '▸' : '▾'}
+								</button>
+							{/if}
 							<span class="chip" data-status={task.status}>{t(`agents.status.${task.status}`)}</span>
 							<span class="label">{task.label}</span>
 							{#if isLive(task)}
@@ -467,6 +624,12 @@ function fmtElapsed(startMs: number): string {
 						</header>
 						{#if task.detail}
 							<p class="detail">{task.detail}</p>
+						{/if}
+						{#if task.result}
+							<!-- Chain results (Phase 11b): a worker's
+							     report_result summary, or the chain's
+							     collected record of its workers. -->
+							<p class="result">{task.result}</p>
 						{/if}
 						{#if task.findings.length > 0}
 							<ul class="findings">
@@ -567,13 +730,16 @@ function fmtElapsed(startMs: number): string {
 		min-width: 12rem;
 	}
 	.field select,
-	.field input {
+	.field input,
+	.field textarea {
 		background: var(--bg-main, #111);
 		color: var(--fg);
 		border: 1px solid var(--border, #333);
 		border-radius: 4px;
 		padding: 0.25rem 0.4rem;
 		font-size: 0.8rem;
+		font-family: inherit;
+		resize: vertical;
 	}
 	.run {
 		border: 1px solid var(--accent, #6c93ff);
@@ -716,11 +882,29 @@ function fmtElapsed(startMs: number): string {
 		font-size: 0.75rem;
 		padding: 0.15rem 0.6rem;
 	}
+	.fold {
+		background: none;
+		border: none;
+		color: var(--fg-muted, #888);
+		cursor: pointer;
+		font-size: 0.72rem;
+		padding: 0 0.15rem;
+		line-height: 1;
+	}
 	.detail {
 		margin: 0.35rem 0 0;
 		font-size: 0.8rem;
 		opacity: 0.85;
 		word-break: break-word;
+	}
+	.result {
+		margin: 0.35rem 0 0;
+		font-size: 0.78rem;
+		opacity: 0.9;
+		word-break: break-word;
+		white-space: pre-wrap;
+		border-left: 2px solid var(--accent, #6c93ff);
+		padding-left: 0.5rem;
 	}
 	.tools {
 		list-style: none;

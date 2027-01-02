@@ -366,7 +366,9 @@ fn read_capped(path: &str) -> Result<Option<String>, String> {
 /// Cuts the material to what the model's window can hold, with a visible
 /// marker. Material beyond the window made the turn stop before its first
 /// model call. Unknown window: only the fixed cap applies.
-fn fit_material(material: String, window: Option<u32>) -> String {
+/// `pub(crate)`: the chain engine (Phase 11b) fits its reviewer material
+/// to the window the same way a launch-form review does.
+pub(crate) fn fit_material(material: String, window: Option<u32>) -> String {
     let Some(window) = window else {
         return material;
     };
@@ -459,6 +461,7 @@ pub async fn workflow_start(
             answer_symbols: true,
             ssh_targets: false,
             plan_mode: false,
+            parent: None,
         },
     )
 }
