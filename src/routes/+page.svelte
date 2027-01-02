@@ -31,6 +31,7 @@ import { preview } from '../lib/stores/preview.svelte';
 import { saveLocal } from '../lib/stores/storage';
 import { terminal } from '../lib/stores/terminal.svelte';
 import FilePanel from '../lib/components/FilePanel.svelte';
+import PathPicker from '../lib/components/PathPicker.svelte';
 import Icon from '../lib/components/Icon.svelte';
 import PreviewPanel from '../lib/components/PreviewPanel.svelte';
 import { faults } from '../lib/stores/faults.svelte';
@@ -967,6 +968,8 @@ $effect(() => {
 		<button onmousedown={(e) => e.preventDefault()} onclick={copyMarked}>{t('common.copy')}</button>
 	</div>
 {/if}
+
+<PathPicker />
 
 <style>
 	.copy-menu {

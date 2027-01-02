@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   collapse as a unit; finished runs start collapsed and a "clear finished
   runs" button tidies them out of the page.
 
+### Changed
+
+- Folder and file choices use an in-app picker (path bar, folder browser,
+  name field) instead of the native dialog. The AppImage's bundled GTK
+  stack aborts the whole app when a native dialog renders an icon on
+  machines whose library layout differs from the build host (its
+  gdk-pixbuf has no image loaders); the picker runs in the webview only
+  and works on every Linux machine.
+
 ## [0.49.0] - 2027-01-01
 
 ### Added

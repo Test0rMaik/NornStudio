@@ -6,7 +6,7 @@
  * first. The ⋯ menu also relinks a moved folder, removes a project and
  * assigns a global chat.
  */
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { pathPicker } from '../stores/pathPicker.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { onMount, tick } from 'svelte';
 import { t } from '../i18n';
@@ -148,9 +148,9 @@ async function newProject(): Promise<void> {
 	await pickFolder();
 }
 
-/** Opens the folder dialog and registers whatever it picks. */
+/** Opens the in-app folder picker and registers whatever it picks. */
 async function pickFolder(): Promise<void> {
-	const folder = await openDialog({ directory: true, title: t('sessions.newProject') });
+	const folder = await pathPicker.pick({ mode: 'folder', title: t('sessions.newProject') });
 	if (typeof folder !== 'string') return;
 	namePrompt = false;
 	await registerAndOpen(folder);
@@ -243,7 +243,7 @@ function removeProject(p: Project): void {
 
 async function relinkProject(path: string): Promise<void> {
 	menu = null;
-	const selected = await openDialog({ directory: true, title: t('shell.openFolder') });
+	const selected = await pathPicker.pick({ mode: 'folder', title: t('shell.openFolder') });
 	if (typeof selected !== 'string') return;
 	if (!workspaces.relinkProject(path, selected)) {
 		ui.setStatus(t('projects.alreadyRegistered'));

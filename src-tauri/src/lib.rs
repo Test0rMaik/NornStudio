@@ -24,8 +24,6 @@ pub fn run() {
         }
     }));
     builder
-        // Folder picker for "Open Folder…" in the explorer view.
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         // Remembers window size/position across sessions.
         .plugin(tauri_plugin_window_state::Builder::default().build())

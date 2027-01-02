@@ -1,9 +1,9 @@
 <script lang="ts">
 /**
- * Explorer sidebar view: opens a workspace folder via the native dialog and
+ * Explorer sidebar view: opens a workspace folder via the in-app picker and
  * renders the lazy-loaded tree. Registered as module `core.explorer`.
  */
-import { open } from '@tauri-apps/plugin-dialog';
+import { pathPicker } from '../stores/pathPicker.svelte';
 import { onMount } from 'svelte';
 import { ui, type TreeNode } from '../stores/ui.svelte';
 import { git } from '../stores/git.svelte';
@@ -67,7 +67,7 @@ function onScroll(e: Event): void {
 }
 
 async function pickFolder(): Promise<void> {
-	const selected = await open({ directory: true, title: t('shell.openFolder') });
+	const selected = await pathPicker.pick({ mode: 'folder', title: t('shell.openFolder') });
 	if (typeof selected === 'string') {
 		await ui.openWorkspace(selected);
 	}
